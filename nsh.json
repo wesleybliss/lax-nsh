@@ -1,0 +1,43 @@
+{
+  "name": "Lax",
+  "id": "com.gammagamma.lax",
+  "version": "1.0.0",
+  "build": 1,
+  "capabilities": {
+    "homeDir": true,
+    "notifications": true,
+    "statusBar": true,
+    "application": true,
+    "openUrl": { "schemes": ["https", "http"] },
+    "network": {
+      "hosts": ["*"]
+    },
+    "fs": {
+      "read": [
+        "${homeDir}/.config/Slack",
+        "${homeDir}/.var/app/com.slack.Slack/config/Slack",
+        "${homeDir}/snap/slack/current/.config/Slack",
+        "${homeDir}/.config/lax",
+        "${homeDir}/.cache/lax",
+        "${homeDir}/Downloads"
+      ],
+      "write": [
+        "${homeDir}/.config/lax",
+        "${homeDir}/.cache/lax",
+        "${homeDir}/Downloads",
+        "${dataDir}"
+      ]
+    },
+    "process": {
+      "execute": ["secret-tool", "cp", "rm", "mkdir", "notify-send", "sqlite3"],
+      "env": [
+        "XDG_CONFIG_HOME",
+        "XDG_CACHE_HOME",
+        "XDG_RUNTIME_DIR",
+        "DBUS_SESSION_BUS_ADDRESS",
+        "LAX_STALE_SECS",
+        "LAX_DEBUG"
+      ]
+    }
+  }
+}

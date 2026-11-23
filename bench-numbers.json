@@ -1,0 +1,6 @@
+{
+  "notes": "Linux x86_64, Fedora, DISPLAY=:0. Zig ReleaseFast stripped vs NSH 0.6.1 TSX package (prebuilt full runner). UI load: ~2000 synthetic messages. Ballpark only.",
+  "binary_mb": { "zig_lax_stripped": 4.5, "zig_ui_spike_stripped": 1.7, "nsh_lax_exe": 58, "nsh_tar_gz": 24 },
+  "memory_mb": { "zig_ui_spike_rss": 141, "zig_ui_spike_private_dirty": 43, "nsh_rss": 155, "nsh_private_dirty": 32 },
+  "speed_ms": { "zig_startup_proxy": 62, "nsh_startup_proxy": 35, "nsh_first_frame": 27, "nsh_channel_switch_turn": 0.33, "nsh_send_turn": 0.97 }
+}

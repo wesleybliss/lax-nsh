@@ -1,0 +1,226 @@
+import { openUrl, Text, View } from "nsh";
+import { expandShortcodes } from "./emoji";
+
+export type MrkdwnStyle =
+  | "bold"
+  | "italic"
+  | "strike"
+  | "code"
+  | "codeBlock"
+  | "link"
+  | "mention"
+  | "quote";
+
+export type MrkdwnRun = {
+  start: number;
+  end: number;
+  style: MrkdwnStyle;
+  target?: string;
+};
+
+export type RenderedMrkdwn = { text: string; runs: MrkdwnRun[] };
+
+type ResolveUser = (id: string) => string | null | undefined;
+type ResolveChannel = (id: string) => string | null | undefined;
+
+function unescape(s: string): string {
+  return s.replaceAll("&amp;", "&").replaceAll("&lt;", "<").replaceAll("&gt;", ">");
+}
+
+export function renderMrkdwn(
+  raw: string,
+  resolveUser: ResolveUser = () => null,
+  resolveChannel: ResolveChannel = () => null,
+): RenderedMrkdwn {
+  let out = "";
+  const runs: MrkdwnRun[] = [];
+  let i = 0;
+  while (i < raw.length) {
+    if (raw.startsWith("```", i)) {
+      const end = raw.indexOf("```", i + 3);
+      const close = end < 0 ? raw.length : end;
+      const start = out.length;
+      out += raw.slice(i + 3, close).replace(/^\n|\n$/g, "");
+      runs.push({ start, end: out.length, style: "codeBlock" });
+      i = end < 0 ? raw.length : end + 3;
+    } else if (raw[i] === "`") {
+      const end = raw.indexOf("`", i + 1);
+      if (end > i) {
+        const start = out.length;
+        out += raw.slice(i + 1, end);
+        runs.push({ start, end: out.length, style: "code" });
+        i = end + 1;
+      } else {
+        out += raw[i];
+        i++;
+      }
+    } else if (raw[i] === "<") {
+      const close = raw.indexOf(">", i + 1);
+      if (close < 0 || raw.slice(i, close).includes("\n")) {
+        out += "<";
+        i++;
+      } else {
+        const body = raw.slice(i + 1, close);
+        const bar = body.indexOf("|");
+        const target = bar >= 0 ? body.slice(0, bar) : body;
+        const label = bar >= 0 ? body.slice(bar + 1) : null;
+        const start = out.length;
+        if (target.startsWith("@")) {
+          const id = target.slice(1);
+          out += `@${label ?? resolveUser(id) ?? id}`;
+          runs.push({ start, end: out.length, style: "mention" });
+        } else if (target.startsWith("#")) {
+          const id = target.slice(1);
+          out += `#${label ?? resolveChannel(id) ?? id}`;
+          runs.push({ start, end: out.length, style: "mention" });
+        } else if (target.startsWith("!")) {
+          out += `@${label ?? target.slice(1)}`;
+          runs.push({ start, end: out.length, style: "mention" });
+        } else {
+          out += label ?? unescape(target);
+          runs.push({
+            start,
+            end: out.length,
+            style: "link",
+            target: unescape(target),
+          });
+        }
+        i = close + 1;
+      }
+    } else if (raw.startsWith("&lt;", i)) {
+      out += "<";
+      i += 4;
+    } else if (raw.startsWith("&gt;", i)) {
+      out += ">";
+      i += 4;
+    } else if (raw.startsWith("&amp;", i)) {
+      out += "&";
+      i += 5;
+    } else if (raw[i] === "*" || raw[i] === "_" || raw[i] === "~") {
+      const mark = raw[i]!;
+      const end = raw.indexOf(mark, i + 1);
+      if (end > i + 1 && !raw.slice(i + 1, end).includes("\n")) {
+        const style: MrkdwnStyle =
+          mark === "*" ? "bold" : mark === "_" ? "italic" : "strike";
+        const start = out.length;
+        const inner = renderMrkdwn(raw.slice(i + 1, end), resolveUser, resolveChannel);
+        out += inner.text;
+        for (const r of inner.runs) {
+          runs.push({ ...r, start: r.start + start, end: r.end + start });
+        }
+        runs.push({ start, end: out.length, style });
+        i = end + 1;
+      } else {
+        out += mark;
+        i++;
+      }
+    } else if (raw[i] === ">" && (i === 0 || raw[i - 1] === "\n")) {
+      const start = out.length;
+      i++;
+      if (i < raw.length && raw[i] === " ") i++;
+      const lineEnd = raw.indexOf("\n", i);
+      const close = lineEnd < 0 ? raw.length : lineEnd;
+      out += raw.slice(i, close);
+      runs.push({ start, end: out.length, style: "quote" });
+      i = close;
+    } else {
+      out += raw[i];
+      i++;
+    }
+  }
+  return { text: out, runs };
+}
+
+function styleClass(style: MrkdwnStyle, accent: string): string {
+  switch (style) {
+    case "bold":
+      return "font-bold";
+    case "italic":
+      return "italic";
+    case "strike":
+      return "line-through";
+    case "code":
+    case "codeBlock":
+      return "font-mono text-[13px] bg-black/5 px-1 rounded";
+    case "link":
+    case "mention":
+      return `font-medium`;
+    case "quote":
+      return "border-l-2 border-black/20 pl-2 text-black/70";
+    default:
+      return "";
+  }
+}
+
+/** Render mrkdwn to Text nodes (links/mentions/emoji shortcodes). */
+export function MrkdwnText(props: {
+  text: string;
+  class?: string;
+  accent?: string;
+  fontSize?: number;
+  fontFamily?: string;
+  resolveUser?: ResolveUser;
+  resolveChannel?: ResolveChannel;
+}) {
+  const accent = props.accent ?? "#1264A3";
+  const expanded = expandShortcodes(props.text);
+  const { text, runs } = renderMrkdwn(
+    expanded,
+    props.resolveUser,
+    props.resolveChannel,
+  );
+  const baseStyle = {
+    fontSize: props.fontSize,
+    fontFamily: props.fontFamily || undefined,
+  };
+  if (runs.length === 0) {
+    return (
+      <Text class={props.class} style={baseStyle}>
+        {text}
+      </Text>
+    );
+  }
+  const cuts = new Set<number>([0, text.length]);
+  for (const r of runs) {
+    cuts.add(r.start);
+    cuts.add(r.end);
+  }
+  const points = [...cuts].sort((a, b) => a - b);
+  const nodes: ReturnType<typeof Text>[] = [];
+  for (let i = 0; i < points.length - 1; i++) {
+    const a = points[i]!;
+    const b = points[i + 1]!;
+    if (a === b) continue;
+    const slice = text.slice(a, b);
+    const covering = runs.filter((r) => r.start <= a && r.end >= b);
+    let cls = props.class ?? "text-[15px] leading-5 text-[#1D1C1D]";
+    let color: string | undefined;
+    let href: string | undefined;
+    for (const r of covering) {
+      cls = `${cls} ${styleClass(r.style, accent)}`;
+      if (r.style === "link" || r.style === "mention") color = accent;
+      if (r.style === "link" && r.target) href = r.target;
+    }
+    nodes.push(
+      <Text
+        class={cls}
+        style={{
+          ...baseStyle,
+          ...(color ? { color } : null),
+        }}
+        role={href ? "link" : undefined}
+        onPress={
+          href
+            ? () => {
+                const url = href!;
+                if (/^https?:\/\//i.test(url)) void openUrl(url);
+              }
+            : undefined
+        }
+      >
+        {slice}
+      </Text>,
+    );
+  }
+  return <View class="flex-row flex-wrap">{nodes}</View>;
+}
