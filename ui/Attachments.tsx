@@ -1,9 +1,9 @@
 import { effect, Image, openUrl, signal, Text, View } from "nsh";
-import { writeFile } from "fs/promises";
-import * as path from "path";
-import { imageCacheGet, imageCachePut } from "../imageCache";
+import { Dialog } from "nsh/base";
 import type { FileAttachment } from "../models";
-import { createLaxPaths, homeDir } from "../paths";
+import { imageCacheGet, imageCachePut } from "../imageCache";
+import { createLaxPaths } from "../paths";
+import { downloadsDir, saveUnique, tildePath } from "./downloads";
 import type { ThemeColors } from "./theme";
 
 function isImage(f: FileAttachment): boolean {
@@ -23,6 +23,7 @@ export function Attachments(props: {
   files: FileAttachment[];
   colors: () => ThemeColors;
   download?: (url: string) => Promise<Uint8Array>;
+  onSaved?: (path: string) => void;
 }) {
   if (props.files.length === 0) return null;
   return (
@@ -33,6 +34,7 @@ export function Attachments(props: {
             file={f()}
             colors={props.colors}
             download={props.download}
+            onSaved={props.onSaved}
           />
         )}
       </Each>
@@ -44,11 +46,14 @@ function FileChip(props: {
   file: FileAttachment;
   colors: () => ThemeColors;
   download?: (url: string) => Promise<Uint8Array>;
+  onSaved?: (path: string) => void;
 }) {
   const f = props.file;
   const colors = props.colors;
   const src = signal<string | null>(null);
   const hover = signal(false);
+  const previewOpen = signal(false);
+  const saving = signal(false);
   const image = isImage(f);
   const remote = f.thumb || f.url || f.link;
 
@@ -79,13 +84,16 @@ function FileChip(props: {
       if (f.link) void openUrl(f.link);
       return;
     }
+    saving.set(true);
     try {
       const bytes = await props.download(url);
-      const name = (f.name || "download").replace(/[/\\?%*:|"<>]/g, "_");
-      const dest = path.join(homeDir(), "Downloads", name);
-      await writeFile(dest, bytes);
+      const folder = await downloadsDir();
+      const dest = await saveUnique(folder, f.name || "download", bytes);
+      props.onSaved?.(tildePath(dest));
     } catch {
       if (f.link) void openUrl(f.link);
+    } finally {
+      saving.set(false);
     }
   };
 
@@ -93,39 +101,103 @@ function FileChip(props: {
     const w = Math.min(240, f.thumbW || 160);
     const h = f.thumbH && f.thumbW ? Math.round((w * f.thumbH) / f.thumbW) : 120;
     return (
-      <View
-        class="relative overflow-hidden rounded-md"
-        onMouseEnter={() => hover.set(true)}
-        onMouseLeave={() => hover.set(false)}
-        testID={`file-${f.id || f.name}`}
-      >
-        {src() ? (
-          <Image
-            src={src()!}
-            class="rounded-md"
-            style={{ width: w, height: h, objectFit: "cover" }}
-          />
-        ) : (
-          <View
-            class="items-center justify-center rounded-md"
-            style={{ width: w, height: h, backgroundColor: colors().rail }}
-          >
-            <Text class="text-[12px]" style={{ color: colors().muted }}>
-              …
-            </Text>
-          </View>
-        )}
-        {hover() ? (
+      <>
+        <View
+          class="relative overflow-hidden rounded-md"
+          onMouseEnter={() => hover.set(true)}
+          onMouseLeave={() => hover.set(false)}
+          testID={`file-${f.id || f.name}`}
+        >
           <View
             role="button"
-            onPress={() => void saveToDownloads()}
-            class="absolute bottom-1 right-1 rounded px-2 py-0.5"
-            style={{ backgroundColor: "rgba(0,0,0,0.65)" }}
+            onPress={() => previewOpen.set(true)}
+            accessibilityLabel={`Open ${f.name || "image"}`}
           >
-            <Text class="text-[11px] text-white">Download</Text>
+            {src() ? (
+              <Image
+                src={src()!}
+                class="rounded-md"
+                style={{ width: w, height: h, objectFit: "cover" }}
+              />
+            ) : (
+              <View
+                class="items-center justify-center rounded-md"
+                style={{ width: w, height: h, backgroundColor: colors().rail }}
+              >
+                <Text class="text-[12px]" style={{ color: colors().muted }}>
+                  …
+                </Text>
+              </View>
+            )}
           </View>
-        ) : null}
-      </View>
+          {hover() ? (
+            <View
+              role="button"
+              onPress={() => void saveToDownloads()}
+              class="absolute bottom-1 right-1 rounded px-2 py-0.5"
+              style={{ backgroundColor: "rgba(0,0,0,0.65)" }}
+            >
+              <Text class="text-[11px] text-white">
+                {saving() ? "Saving…" : "Download"}
+              </Text>
+            </View>
+          ) : null}
+        </View>
+
+        <Dialog
+          open={previewOpen()}
+          closeOnEscape
+          closeOnBackdropPress
+          onOpenChange={({ open }) => previewOpen.set(open)}
+          backdropClass="bg-black/90"
+          class="max-h-[90%] max-w-[90%] rounded-xl p-0 shadow-2xl"
+          style={{ backgroundColor: "#111" }}
+          accessibilityLabel={f.name || "Image"}
+        >
+          <View style={{ width: 880, maxWidth: "90%" }}>
+            <View class="h-12 flex-row items-center gap-2 px-4">
+              <Text
+                class="flex-1 text-[14px] font-semibold text-white"
+                style={{ numberOfLines: 1 }}
+              >
+                {f.name || "Image"}
+              </Text>
+              <View
+                role="button"
+                onPress={() => void saveToDownloads()}
+                class="rounded-md px-3 py-1.5 hover:bg-white/10"
+              >
+                <Text class="text-[13px] text-white">Download</Text>
+              </View>
+              {f.link ? (
+                <View
+                  role="button"
+                  onPress={() => void openUrl(f.link)}
+                  class="rounded-md px-3 py-1.5 hover:bg-white/10"
+                >
+                  <Text class="text-[13px] text-white">Open</Text>
+                </View>
+              ) : null}
+              <View
+                role="button"
+                onPress={() => previewOpen.set(false)}
+                class="rounded-md px-3 py-1.5 hover:bg-white/10"
+              >
+                <Text class="text-[13px] text-white">Close</Text>
+              </View>
+            </View>
+            <View class="items-center justify-center px-6 pb-6">
+              {src() ? (
+                <Image
+                  src={src()!}
+                  class="rounded-md"
+                  style={{ maxHeight: 640, maxWidth: "100%", objectFit: "contain" }}
+                />
+              ) : null}
+            </View>
+          </View>
+        </Dialog>
+      </>
     );
   }
 
@@ -142,13 +214,14 @@ function FileChip(props: {
       style={{ borderColor: colors().border, backgroundColor: colors().surface }}
       testID={`file-${f.id || f.name}`}
     >
+      <Text class="text-[13px]">📎</Text>
       <Text class="text-[13px]" style={{ color: colors().accent, numberOfLines: 1 }}>
         {f.name || "file"}
       </Text>
       {hover() ? (
         <View role="button" onPress={() => void saveToDownloads()}>
           <Text class="text-[11px]" style={{ color: colors().muted }}>
-            ↓
+            {saving() ? "…" : "↓"}
           </Text>
         </View>
       ) : null}

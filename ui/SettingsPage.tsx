@@ -11,6 +11,8 @@ import {
 } from "../settings";
 import {
   appearanceLabel,
+  loadThemes,
+  resetThemeCatalog,
   resolveThemeDef,
   themeList,
   type ThemeColors,
@@ -23,6 +25,8 @@ const ROW_PRESETS: { value: number; label: string }[] = [
   { value: 40, label: "Comfortable" },
   { value: 52, label: "Cozy" },
 ];
+const UI_FONTS = ["", "Inter", "Noto Sans", "Source Sans 3", "IBM Plex Sans"];
+const CHAT_FONTS = ["", "Noto Serif", "Source Serif 4", "IBM Plex Serif", "Literata"];
 
 export function SettingsPage(props: {
   settings: () => Settings;
@@ -36,6 +40,10 @@ export function SettingsPage(props: {
   const themes = themeList();
 
   const patch = (partial: Partial<Settings>) => props.onChange({ ...s(), ...partial });
+  const refreshThemes = () => {
+    resetThemeCatalog();
+    void loadThemes();
+  };
 
   return (
     <View class="flex-1" style={{ backgroundColor: colors().background }} testID="settings">
@@ -103,6 +111,24 @@ export function SettingsPage(props: {
               Theme
             </Text>
             <View class="flex-1 flex-row flex-wrap gap-3">
+              <View
+                role="button"
+                onPress={refreshThemes}
+                class="w-[136px] items-center justify-center gap-1.5 rounded-xl border p-3"
+                style={{
+                  borderColor: colors().border,
+                  backgroundColor: colors().rail,
+                }}
+                testID="theme-refresh"
+                tooltip="Re-read themes/ and custom/themes/"
+              >
+                <Text class="text-[18px]" style={{ color: colors().muted }}>
+                  ↻
+                </Text>
+                <Text class="text-[12px]" style={{ color: colors().muted }}>
+                  Refresh themes
+                </Text>
+              </View>
               <Each of={themes} key={(t) => t.id}>
                 {(t) => (
                   <ThemeCard
@@ -120,6 +146,20 @@ export function SettingsPage(props: {
           <Text class="text-[13px] font-semibold uppercase" style={{ color: colors().muted }}>
             Typography
           </Text>
+          <FontRow
+            label="UI font"
+            value={s().uiFont}
+            options={UI_FONTS}
+            colors={colors}
+            onChange={(v) => patch({ uiFont: v })}
+          />
+          <FontRow
+            label="Chat font"
+            value={s().chatFont}
+            options={CHAT_FONTS}
+            colors={colors}
+            onChange={(v) => patch({ chatFont: v })}
+          />
           <SliderRow
             label="Interface size"
             value={s().interfaceSize}
@@ -233,6 +273,51 @@ function ThemeCard(props: {
           )}
         </Each>
       </View>
+    </View>
+  );
+}
+
+function FontRow(props: {
+  label: string;
+  value: string;
+  options: string[];
+  colors: () => ThemeColors;
+  onChange: (v: string) => void;
+}) {
+  const colors = props.colors;
+  return (
+    <View class="flex-row flex-wrap items-center gap-2">
+      <Text class="w-[100px] text-[14px]" style={{ color: colors().muted }}>
+        {props.label}
+      </Text>
+      <Each of={props.options} key={(f) => f || "default"}>
+        {(f) => {
+          const selected = () => (props.value || "") === f();
+          const label = () => (f() ? f() : "Default");
+          return (
+            <View
+              role="button"
+              onPress={() => props.onChange(f())}
+              class="rounded-md border px-3 py-1.5"
+              style={{
+                borderColor: selected() ? colors().accent : colors().border,
+                backgroundColor: selected() ? colors().hover : undefined,
+              }}
+            >
+              <Text
+                class="text-[13px]"
+                style={{
+                  color: colors().text,
+                  fontFamily: f() || undefined,
+                  fontWeight: selected() ? "600" : "400",
+                }}
+              >
+                {label()}
+              </Text>
+            </View>
+          );
+        }}
+      </Each>
     </View>
   );
 }

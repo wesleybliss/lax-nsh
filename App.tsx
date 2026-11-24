@@ -8,7 +8,7 @@ import {
   View,
 } from "nsh";
 import { ResizablePanel, ResizablePanelGroup } from "nsh/base";
-import { windowState } from "nsh/desktop";
+import { windowState, windows } from "nsh/desktop";
 import { loadDiskCache, saveDiskCache } from "./diskCache";
 import { permalink, topViewFeedKind, type TopView } from "./models";
 import { NetSession } from "./netSession";
@@ -86,6 +86,15 @@ function App() {
     settings.set(loaded);
     const layout = await settingsStore.loadLayout();
     sidebarWidth.set(coerceSidebar(layout.sidebarWidth));
+    // Zig layout.json: restore window size
+    try {
+      const main = windows().find((w) => w.main) ?? windows()[0];
+      if (main && layout.width > 0 && layout.height > 0) {
+        main.setBounds({ size: { width: layout.width, height: layout.height } });
+      }
+    } catch {
+      /* web / unavailable */
+    }
     // Zig `state.json` last_team — prefer that workspace on connect
     const st = await loadAppState(paths);
     if (st.lastTeam) session.setPreferredTeam(st.lastTeam);
@@ -374,6 +383,7 @@ function App() {
                   channels={() => space().channels}
                   teamName={teamName}
                   connectionLabel={connectionLabel}
+                  connection={() => space().connection}
                   chatSize={() => settings().chatSize}
                   chatFont={() => settings().chatFont}
                   draft={() => draft()}
@@ -442,10 +452,26 @@ function App() {
                     channels: () => space().channels,
                     recentEmoji: () => recentEmoji(),
                     downloadFile: (url) => session.downloadFile(url),
+                    onFileSaved: (p) => {
+                      store.apply({
+                        update: { kind: "toast", text: `Saved to ${p}` },
+                        teamId: "",
+                      });
+                    },
                     onOpenThread: (ts) => {
                       const id = ui().selectedChannelId;
                       if (!id) return;
                       session.send({ kind: "openThread", channel: id, ts });
+                    },
+                    onReplyInPlace: (ts) => {
+                      const id = ui().selectedChannelId;
+                      if (!id) return;
+                      const link = permalink(
+                        ui().teams.find((t) => t.id === ui().activeTeamId)?.url ?? "",
+                        id,
+                        ts,
+                      );
+                      draft.set(`${draft()}${draft() ? "\n" : ""}${link}\n`);
                     },
                     onReact: (ts, name, add) => {
                       const id = ui().selectedChannelId;
@@ -504,6 +530,108 @@ function App() {
                     chatSize={() => settings().chatSize}
                     chatFont={() => settings().chatFont}
                     colors={colors}
+                    pendingFiles={() => pendingFiles()}
+                    onPendingChange={(p) => pendingFiles.set(p)}
+                    onFileDrop={(uris) => {
+                      void addPendingUris(paths, pendingFiles(), uris).then((next) =>
+                        pendingFiles.set(next),
+                      );
+                    }}
+                    onPasteFiles={(files, uris) => {
+                      void (async () => {
+                        let next = await addPendingUris(paths, pendingFiles(), uris);
+                        for (const f of files) {
+                          try {
+                            const buf = await f.arrayBuffer();
+                            const bytes = new Uint8Array(buf);
+                            if (bytes.length === 0) continue;
+                            const saved = await savePastedImage(paths, bytes, "png");
+                            if (saved) next = addPendingPaths(next, [saved]);
+                          } catch {
+                            /* skip */
+                          }
+                        }
+                        pendingFiles.set(next);
+                      })();
+                    }}
+                    actions={{
+                      selfId: () => space().selfId,
+                      teamUrl: () =>
+                        ui().teams.find((t) => t.id === ui().activeTeamId)?.url ?? "",
+                      channels: () => space().channels,
+                      recentEmoji: () => recentEmoji(),
+                      downloadFile: (url) => session.downloadFile(url),
+                      onFileSaved: (p) => {
+                        store.apply({
+                          update: { kind: "toast", text: `Saved to ${p}` },
+                          teamId: "",
+                        });
+                      },
+                      onOpenThread: () => undefined,
+                      onReact: (ts, name, add) => {
+                        const thread = space().thread;
+                        if (!thread) return;
+                        recents.push(name);
+                        recentEmoji.set(recents.top(3));
+                        session.send({
+                          kind: "react",
+                          channel: thread.channel,
+                          ts,
+                          name,
+                          add,
+                        });
+                      },
+                      onEdit: (ts, text) => {
+                        const thread = space().thread;
+                        if (!thread) return;
+                        session.send({
+                          kind: "edit",
+                          channel: thread.channel,
+                          ts,
+                          text,
+                        });
+                      },
+                      onDelete: (ts) => {
+                        const thread = space().thread;
+                        if (!thread) return;
+                        session.send({
+                          kind: "delete",
+                          channel: thread.channel,
+                          ts,
+                        });
+                      },
+                      onSave: (ts) => {
+                        const thread = space().thread;
+                        if (!thread) return;
+                        session.send({
+                          kind: "save",
+                          channel: thread.channel,
+                          ts,
+                        });
+                      },
+                      onMarkUnread: () => undefined,
+                      onCopyLink: () => {
+                        store.apply({
+                          update: { kind: "toast", text: "Link copied" },
+                          teamId: "",
+                        });
+                      },
+                      onForward: (ts, dest) => {
+                        const thread = space().thread;
+                        if (!thread) return;
+                        const link = permalink(
+                          ui().teams.find((t) => t.id === ui().activeTeamId)?.url ??
+                            "",
+                          thread.channel,
+                          ts,
+                        );
+                        session.send({ kind: "send", channel: dest, text: link });
+                        store.apply({
+                          update: { kind: "toast", text: "Message forwarded" },
+                          teamId: "",
+                        });
+                      },
+                    }}
                     onClose={() => store.clearThread()}
                     onSend={(text) => {
                       const thread = space().thread;

@@ -18,6 +18,9 @@ type Token = { kind: Kind; start: number; query: string };
 type MentionMap = { shown: string; token: string };
 
 const MAX_ITEMS = 8;
+const SHORT_LINES = 2;
+const TALL_LINES = 10;
+const LINE_PX = 22;
 
 function isSpace(ch: string): boolean {
   return ch === " " || ch === "\n" || ch === "\t" || ch === "\r";
@@ -123,6 +126,52 @@ export function expandMentions(text: string, mentions: MentionMap[]): string {
   return out;
 }
 
+type FormatOp = "bold" | "italic" | "strike" | "code" | "codeblock" | "link";
+
+function wrapSelection(
+  text: string,
+  caret: number,
+  op: FormatOp,
+): { text: string; caret: number } {
+  const before = text.slice(0, caret);
+  const after = text.slice(caret);
+  // Prefer wrapping the word under the caret when nothing is selected.
+  let start = caret;
+  let end = caret;
+  while (start > 0 && !isSpace(text[start - 1]!)) start -= 1;
+  while (end < text.length && !isSpace(text[end]!)) end += 1;
+  const selected = text.slice(start, end);
+  const left = text.slice(0, start);
+  const right = text.slice(end);
+
+  const wrap = (pre: string, post: string, placeholder: string) => {
+    const body = selected || placeholder;
+    const next = `${left}${pre}${body}${post}${right}`;
+    return { text: next, caret: left.length + pre.length + body.length };
+  };
+
+  switch (op) {
+    case "bold":
+      return wrap("*", "*", "bold");
+    case "italic":
+      return wrap("_", "_", "italic");
+    case "strike":
+      return wrap("~", "~", "struck");
+    case "code":
+      return wrap("`", "`", "code");
+    case "codeblock":
+      return wrap("```\n", "\n```", "code");
+    case "link": {
+      if (selected) {
+        const next = `${left}<${selected}|${selected}>${right}`;
+        return { text: next, caret: left.length + selected.length + 2 };
+      }
+      const next = `${before}<url|label>${after}`;
+      return { text: next, caret: before.length + 1 };
+    }
+  }
+}
+
 export function Composer(props: {
   value: () => string;
   onChange: (v: string) => void;
@@ -135,6 +184,8 @@ export function Composer(props: {
   /** Zig: Enter on empty box sends just the files. */
   canSendEmpty?: boolean;
   onPasteFiles?: (files: File[], uris: string[]) => void;
+  /** Hide formatting toolbar (edit bars stay compact). */
+  showFormatBar?: boolean;
   testID?: string;
 }) {
   const canSend = () => props.value().trim().length > 0 || !!props.canSendEmpty;
@@ -143,6 +194,8 @@ export function Composer(props: {
   const dismissedAt = signal(0);
   const mentions = signal<MentionMap[]>([]);
   const caret = signal(0);
+  const expanded = signal(false);
+  const showFmt = props.showFormatBar !== false;
 
   const tok = (): Token | null => {
     const t = detect(props.value(), caret());
@@ -174,13 +227,35 @@ export function Composer(props: {
 
   const send = () => {
     if (!canSend()) return;
-    const expanded = expandMentions(props.value().trim(), mentions());
+    const expandedText = expandMentions(props.value().trim(), mentions());
     mentions.set([]);
-    props.onSend(expanded);
+    props.onSend(expandedText);
+  };
+
+  const applyFormat = (op: FormatOp) => {
+    const next = wrapSelection(props.value(), caret(), op);
+    props.onChange(next.text);
+    caret.set(next.caret);
   };
 
   const list = items();
   const active = Math.min(index(), Math.max(0, list.length - 1));
+  const lines = () => (expanded() ? TALL_LINES : SHORT_LINES);
+  const boxH = () => Math.max(44, lines() * LINE_PX + 20);
+
+  const FmtBtn = (label: string, tip: string, op: FormatOp, testID: string) => (
+    <View
+      role="button"
+      tooltip={tip}
+      onPress={() => applyFormat(op)}
+      class="size-7 items-center justify-center rounded-md hover:bg-black/5"
+      testID={testID}
+    >
+      <Text class="text-[13px] font-semibold" style={{ color: colors().muted }}>
+        {label}
+      </Text>
+    </View>
+  );
 
   return (
     <View
@@ -188,6 +263,23 @@ export function Composer(props: {
       style={{ borderColor: colors().border }}
       testID={props.testID ?? "composer-wrap"}
     >
+      {/* Zig expandToggle — sits on the top border */}
+      <View
+        role="button"
+        tooltip={expanded() ? "Collapse composer" : "Expand composer"}
+        onPress={() => expanded.set(!expanded())}
+        class="absolute -top-2.5 right-3 z-10 size-5 items-center justify-center rounded-md border"
+        style={{
+          backgroundColor: colors().rail,
+          borderColor: colors().border,
+        }}
+        testID="composer-expand"
+      >
+        <Text class="text-[11px]" style={{ color: colors().muted }}>
+          {expanded() ? "▾" : "▴"}
+        </Text>
+      </View>
+
       {list.length > 0 ? (
         <View
           class="absolute bottom-full left-0 right-0 z-20 mb-1 max-h-[220px] overflow-hidden rounded-lg border shadow-lg"
@@ -213,10 +305,31 @@ export function Composer(props: {
           </Each>
         </View>
       ) : null}
+
+      {showFmt ? (
+        <View
+          class="flex-row items-center gap-0.5 border-b px-1.5 py-1"
+          style={{ borderColor: colors().border, backgroundColor: colors().surface }}
+          testID="composer-format-bar"
+        >
+          {FmtBtn("B", "Bold (*text*)", "bold", "fmt-bold")}
+          {FmtBtn("I", "Italic (_text_)", "italic", "fmt-italic")}
+          {FmtBtn("S", "Strikethrough (~text~)", "strike", "fmt-strike")}
+          {FmtBtn("`</>", "Inline code", "code", "fmt-code")}
+          {FmtBtn("{ }", "Code block", "codeblock", "fmt-codeblock")}
+          {FmtBtn("🔗", "Link", "link", "fmt-link")}
+          <View class="flex-1" />
+          <Text class="pr-1 text-[11px]" style={{ color: colors().muted }}>
+            Enter to send · Shift+Enter newline
+          </Text>
+        </View>
+      ) : null}
+
       <Input
         value={props.value()}
         onChange={({ value }) => {
           props.onChange(value);
+          // Prefer keeping caret at end for completion; mid-line edits still work via detect on length.
           caret.set(value.length);
           const t = detect(value, value.length);
           if (!t || dismissedAt() !== t.start + 1) dismissedAt.set(0);
@@ -234,7 +347,6 @@ export function Composer(props: {
           const uris = e.uris ?? [];
           const files = e.files ?? [];
           if (uris.length === 0 && files.length === 0) return;
-          // Zig: file/image paste attaches; report mode skips inserting text
           props.onPasteFiles(files, uris);
         }}
         pasteBehavior={props.onPasteFiles ? "report" : "insert"}
@@ -261,32 +373,15 @@ export function Composer(props: {
         submitBehavior="submit"
         returnKeyType="send"
         placeholder={props.placeholder()}
-        class="min-h-[44px] max-h-[160px] px-3 py-2 text-[15px]"
+        class="px-3 py-2 text-[15px]"
         style={{
           color: colors().text,
           fontFamily: props.fontFamily?.() || undefined,
+          minHeight: boxH(),
+          maxHeight: boxH(),
         }}
         testID="composer"
       />
-      <View
-        class="flex-row items-center justify-between px-2 py-1.5"
-        style={{ backgroundColor: colors().surface }}
-      >
-        <Text class="text-[12px]" style={{ color: colors().muted }}>
-          Enter to send · drop/paste files · @ # : complete
-        </Text>
-        <View
-          role="button"
-          onPress={send}
-          class="rounded-md px-3 py-1 active:opacity-80"
-          style={{
-            backgroundColor: canSend() ? colors().success : `${colors().success}66`,
-          }}
-          testID="send"
-        >
-          <Text class="text-[13px] font-semibold text-white">Send</Text>
-        </View>
-      </View>
     </View>
   );
 }

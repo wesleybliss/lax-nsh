@@ -18,7 +18,7 @@ import type { Store } from "./store";
 export const KEEP_MESSAGES = 25;
 const VERSION = 1;
 
-type FReaction = { name: string; count: number; mine?: boolean };
+type FReaction = { name: string; count: number; mine?: boolean; users?: string[] };
 type FMessage = {
   ts: string;
   user?: string | null;
@@ -76,7 +76,12 @@ function toFMessage(m: Message): FMessage {
     thread_ts: m.threadTs,
     subtype: m.subtype,
     reply_count: m.replyCount,
-    reactions: m.reactions.map((r) => ({ name: r.name, count: r.count, mine: r.mine })),
+    reactions: m.reactions.map((r) => ({
+      name: r.name,
+      count: r.count,
+      mine: r.mine,
+      users: r.users,
+    })),
   };
 }
 
@@ -92,6 +97,7 @@ function fromFMessage(m: FMessage): Message {
       name: r.name,
       count: r.count,
       mine: !!r.mine,
+      users: r.users ?? [],
     })),
   });
 }

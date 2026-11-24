@@ -1,8 +1,6 @@
-import { Clipboard, List, signal, Text, View } from "nsh";
-import { Avatar, Input } from "nsh/base";
+import { List, Text, View } from "nsh";
 import {
   channelTitle,
-  formatClock,
   isThreadReply,
   permalink,
   tsClose,
@@ -10,28 +8,13 @@ import {
   type Message,
   type User,
 } from "../models";
-import { emojiForReaction, emojiNameForGlyph } from "../slack/emoji";
-import { MrkdwnText } from "../slack/mrkdwn";
-import { Attachments } from "./Attachments";
 import { Composer } from "./Composer";
-import { MessageToolbar } from "./MessageToolbar";
+import { MessageRow, type MessageRowActions } from "./MessageRow";
 import { basename } from "./pendingFiles";
 import type { ThemeColors } from "./theme";
 
-export type MessageActions = {
-  selfId: () => string;
-  teamUrl: () => string;
-  channels: () => Channel[];
-  recentEmoji: () => string[];
-  onOpenThread: (ts: string) => void;
-  onReact: (ts: string, name: string, add: boolean) => void;
-  onEdit: (ts: string, text: string) => void;
-  onDelete: (ts: string) => void;
-  onSave: (ts: string) => void;
-  onMarkUnread: (ts: string) => void;
-  onCopyLink: (ts: string) => void;
-  onForward: (ts: string, destChannelId: string) => void;
-  downloadFile?: (url: string) => Promise<Uint8Array>;
+export type MessageActions = MessageRowActions & {
+  connection?: () => "connecting" | "online" | "offline";
 };
 
 export function ChatView(props: {
@@ -40,6 +23,7 @@ export function ChatView(props: {
   channels: () => Channel[];
   teamName: () => string;
   connectionLabel: () => string;
+  connection?: () => "connecting" | "online" | "offline";
   chatSize: () => number;
   chatFont: () => string;
   draft: () => string;
@@ -54,8 +38,6 @@ export function ChatView(props: {
   onPasteFiles?: (files: File[], uris: string[]) => void;
 }) {
   const colors = props.colors;
-  const editingTs = signal<string | null>(null);
-  const editText = signal("");
 
   const inverted = (): Message[] => {
     const ch = props.channel();
@@ -77,24 +59,44 @@ export function ChatView(props: {
   };
 
   const pending = () => props.pendingFiles?.() ?? [];
+  const conn = () => props.connection?.() ?? "online";
+  const connDot = () => {
+    switch (conn()) {
+      case "online":
+        return colors().success;
+      case "connecting":
+        return colors().muted;
+      case "offline":
+        return colors().danger;
+    }
+  };
 
   return (
     <View
-      class="flex-1"
+      class="relative flex-1"
       style={{ backgroundColor: colors().background }}
       testID="chat"
       onFileDrop={(e) => props.onFileDrop?.(e.uris)}
     >
       <View
-        class="h-[52px] justify-center border-b px-4"
+        class="h-[52px] flex-row items-center gap-2 border-b px-4"
         style={{ backgroundColor: colors().surface, borderColor: colors().border }}
       >
-        <Text class="text-[15px] font-bold" style={{ color: colors().text, numberOfLines: 1 }}>
-          {title()}
-        </Text>
-        <Text class="text-[12px]" style={{ color: colors().muted }}>
-          {props.connectionLabel() || props.teamName()}
-        </Text>
+        <View class="min-w-0 flex-1 justify-center">
+          <Text class="text-[15px] font-bold" style={{ color: colors().text, numberOfLines: 1 }}>
+            {title()}
+          </Text>
+          <View class="flex-row items-center gap-1.5">
+            <View
+              class="size-2 rounded-full"
+              style={{ backgroundColor: connDot() }}
+              testID="connection-dot"
+            />
+            <Text class="text-[12px]" style={{ color: colors().muted }}>
+              {props.connectionLabel() || props.teamName()}
+            </Text>
+          </View>
+        </View>
       </View>
 
       {!props.channel() ? (
@@ -140,22 +142,9 @@ export function ChatView(props: {
                   colors={colors}
                   chatSize={props.chatSize()}
                   chatFont={props.chatFont()}
-                  editing={editingTs() === msg.ts}
-                  editText={editText()}
-                  onEditText={(v) => editText.set(v)}
-                  onStartEdit={() => {
-                    editingTs.set(msg.ts);
-                    editText.set(msg.text);
-                  }}
-                  onCancelEdit={() => editingTs.set(null)}
-                  onSaveEdit={() => {
-                    const text = editText().trim();
-                    if (!text) return;
-                    props.actions.onEdit(msg.ts, text);
-                    editingTs.set(null);
-                  }}
                   actions={props.actions}
                   channelId={props.channel()!.id}
+                  channelKind={props.channel()!.kind}
                   resolveChannel={resolveChannel}
                 />
               );
@@ -216,172 +205,11 @@ export function ChatView(props: {
           </View>
         </>
       )}
+
     </View>
   );
 }
 
-function MessageRow(props: {
-  message: Message;
-  grouped: boolean;
-  users: Record<string, User>;
-  channels: () => Channel[];
-  colors: () => ThemeColors;
-  chatSize: number;
-  chatFont: string;
-  editing: boolean;
-  editText: string;
-  onEditText: (v: string) => void;
-  onStartEdit: () => void;
-  onCancelEdit: () => void;
-  onSaveEdit: () => void;
-  actions: MessageActions;
-  channelId: string;
-  resolveChannel: (id: string) => string | null;
-}) {
-  const colors = props.colors;
-  const m = props.message;
-  const authorUser = m.user ? props.users[m.user] : undefined;
-  const author =
-    m.botName ?? (m.user ? props.users[m.user]?.name : null) ?? m.user ?? "system";
-  const mine = !!m.user && m.user === props.actions.selfId();
-  const mineReact = (name: string) => m.reactions.some((r) => r.name === name && r.mine);
-
-  return (
-    <View
-      class="group relative flex-row gap-3 px-1 py-0.5 hover:bg-black/5"
-      style={{ paddingTop: props.grouped ? 2 : 12 }}
-      testID={`msg-${m.ts}`}
-    >
-      {props.grouped ? (
-        <View class="w-9" />
-      ) : (
-        <Avatar
-          name={author}
-          src={authorUser?.image || undefined}
-          class="mt-0.5 size-9"
-          imageClass="rounded-lg"
-          fallbackClass="items-center justify-center rounded-lg text-sm font-semibold text-white"
-          fallbackStyle={{ backgroundColor: colors().accent }}
-        />
-      )}
-      <View class="min-w-0 flex-1 gap-0.5 pr-10">
-        {!props.grouped ? (
-          <View class="flex-row items-baseline gap-2">
-            <Text class="text-[14px] font-semibold" style={{ color: colors().text }}>
-              {author}
-            </Text>
-            <Text class="text-[12px]" style={{ color: colors().muted }}>
-              {formatClock(m.ts)}
-            </Text>
-          </View>
-        ) : null}
-        {props.editing ? (
-          <View class="gap-2">
-            <Input
-              value={props.editText}
-              onChange={({ value }) => props.onEditText(value)}
-              multiline
-              class="rounded-md border px-2 py-1.5 text-[15px]"
-              style={{
-                borderColor: colors().border,
-                color: colors().text,
-                fontSize: props.chatSize,
-                fontFamily: props.chatFont || undefined,
-              }}
-            />
-            <View class="flex-row gap-3">
-              <View role="button" onPress={props.onSaveEdit}>
-                <Text class="text-[13px] font-semibold" style={{ color: colors().accent }}>
-                  Save
-                </Text>
-              </View>
-              <View role="button" onPress={props.onCancelEdit}>
-                <Text class="text-[13px]" style={{ color: colors().muted }}>
-                  Cancel
-                </Text>
-              </View>
-            </View>
-          </View>
-        ) : (
-          <MrkdwnText
-            text={m.text}
-            class="leading-5"
-            accent={colors().accent}
-            fontSize={props.chatSize}
-            fontFamily={props.chatFont}
-            resolveUser={(id) => props.users[id]?.name}
-            resolveChannel={props.resolveChannel}
-          />
-        )}
-        <Attachments
-          files={m.files}
-          colors={colors}
-          download={props.actions.downloadFile}
-        />
-        {m.reactions.length > 0 ? (
-          <View class="mt-1 flex-row flex-wrap gap-1.5">
-            <Each of={m.reactions} key={(r) => r.name}>
-              {(r) => (
-                <View
-                  role="button"
-                  onPress={() => props.actions.onReact(m.ts, r().name, !r().mine)}
-                  class="flex-row items-center gap-1 rounded-lg px-2 py-0.5"
-                  style={{
-                    backgroundColor: r().mine ? colors().hover : colors().rail,
-                  }}
-                >
-                  <Text class="text-[12px]">
-                    {emojiForReaction(r().name) ?? `:${r().name}:`}
-                  </Text>
-                  <Text class="text-[12px]" style={{ color: colors().text }}>
-                    {String(r().count)}
-                  </Text>
-                </View>
-              )}
-            </Each>
-          </View>
-        ) : null}
-        {m.replyCount > 0 ? (
-          <View
-            role="button"
-            onPress={() => props.actions.onOpenThread(m.ts)}
-            class="mt-1"
-          >
-            <Text class="text-[12px]" style={{ color: colors().accent }}>
-              {`${m.replyCount} ${m.replyCount === 1 ? "reply" : "replies"}`}
-            </Text>
-          </View>
-        ) : null}
-      </View>
-      <MessageToolbar
-        colors={colors}
-        visible={() => false}
-        actions={{
-          mine,
-          recentEmoji: props.actions.recentEmoji,
-          channels: props.actions.channels,
-          users: () => props.users,
-          selfId: props.actions.selfId,
-          onReact: (name) => {
-            const short = emojiNameForGlyph(name) ?? name;
-            props.actions.onReact(m.ts, short, !mineReact(short));
-          },
-          onReply: () => props.actions.onOpenThread(m.ts),
-          onForward: (dest) => props.actions.onForward(m.ts, dest),
-          onEdit: props.onStartEdit,
-          onDelete: () => props.actions.onDelete(m.ts),
-          onSave: () => props.actions.onSave(m.ts),
-          onMarkUnread: () => props.actions.onMarkUnread(m.ts),
-          onCopyLink: () => {
-            const link = permalink(props.actions.teamUrl(), props.channelId, m.ts);
-            void Clipboard.writeText(link);
-            props.actions.onCopyLink(m.ts);
-          },
-          onCopyText: () => {
-            void Clipboard.writeText(m.text);
-          },
-        }}
-      />
-    </View>
-  );
-}
+// Re-export for callers that still import MessageActions from ChatView
+export type { MessageRowActions };
+export { permalink };

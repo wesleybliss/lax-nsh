@@ -155,21 +155,29 @@ function applyReaction(
   const existing = [...m.reactions];
   const i = existing.findIndex((r) => r.name === u.name);
   if (u.added) {
-    if (i < 0) existing.push({ name: u.name, count: 1, mine });
-    else
+    if (i < 0) {
+      existing.push({ name: u.name, count: 1, mine, users: [u.user] });
+    } else {
+      const prev = existing[i]!;
+      const users = prev.users.includes(u.user) ? prev.users : [...prev.users, u.user];
       existing[i] = {
-        ...existing[i],
-        count: existing[i].count + 1,
-        mine: existing[i].mine || mine,
+        ...prev,
+        count: Math.max(prev.count + 1, users.length),
+        mine: prev.mine || mine,
+        users,
       };
+    }
   } else if (i >= 0) {
-    const next = existing[i].count - 1;
-    if (next <= 0) existing.splice(i, 1);
+    const prev = existing[i]!;
+    const users = prev.users.filter((id) => id !== u.user);
+    const next = Math.max(0, prev.count - 1);
+    if (next <= 0 && users.length === 0) existing.splice(i, 1);
     else
       existing[i] = {
-        ...existing[i],
-        count: next,
-        mine: mine ? false : existing[i].mine,
+        ...prev,
+        count: Math.max(next, users.length),
+        mine: mine ? false : prev.mine,
+        users,
       };
   }
   return { ...m, reactions: existing };

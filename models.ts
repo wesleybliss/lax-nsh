@@ -76,7 +76,13 @@ export type User = {
 
 export type Team = { id: string; name: string; url: string };
 
-export type Reaction = { name: string; count: number; mine: boolean };
+export type Reaction = {
+  name: string;
+  count: number;
+  mine: boolean;
+  /** Reactor user ids (Slack history + live events). Used for who-reacted tooltips. */
+  users: string[];
+};
 
 export type FileAttachment = {
   id: string;

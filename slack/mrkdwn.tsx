@@ -131,7 +131,7 @@ export function renderMrkdwn(
   return { text: out, runs };
 }
 
-function styleClass(style: MrkdwnStyle, accent: string): string {
+function styleClass(style: MrkdwnStyle): string {
   switch (style) {
     case "bold":
       return "font-bold";
@@ -141,12 +141,12 @@ function styleClass(style: MrkdwnStyle, accent: string): string {
       return "line-through";
     case "code":
     case "codeBlock":
-      return "font-mono text-[13px] bg-black/5 px-1 rounded";
+      return "font-mono text-[13px] rounded px-1";
     case "link":
     case "mention":
-      return `font-medium`;
+      return "font-medium";
     case "quote":
-      return "border-l-2 border-black/20 pl-2 text-black/70";
+      return "border-l-2 pl-2";
     default:
       return "";
   }
@@ -156,13 +156,19 @@ function styleClass(style: MrkdwnStyle, accent: string): string {
 export function MrkdwnText(props: {
   text: string;
   class?: string;
+  /** Theme body text — required for dark mode contrast. */
+  color?: string;
   accent?: string;
+  muted?: string;
+  codeBg?: string;
   fontSize?: number;
   fontFamily?: string;
   resolveUser?: ResolveUser;
   resolveChannel?: ResolveChannel;
 }) {
   const accent = props.accent ?? "#1264A3";
+  const body = props.color ?? "#1D1C1D";
+  const muted = props.muted ?? body;
   const expanded = expandShortcodes(props.text);
   const { text, runs } = renderMrkdwn(
     expanded,
@@ -170,6 +176,7 @@ export function MrkdwnText(props: {
     props.resolveChannel,
   );
   const baseStyle = {
+    color: body,
     fontSize: props.fontSize,
     fontFamily: props.fontFamily || undefined,
   };
@@ -193,12 +200,17 @@ export function MrkdwnText(props: {
     if (a === b) continue;
     const slice = text.slice(a, b);
     const covering = runs.filter((r) => r.start <= a && r.end >= b);
-    let cls = props.class ?? "text-[15px] leading-5 text-[#1D1C1D]";
-    let color: string | undefined;
+    let cls = props.class ?? "text-[15px] leading-5";
+    let color: string = body;
     let href: string | undefined;
+    let codeBg: string | undefined;
     for (const r of covering) {
-      cls = `${cls} ${styleClass(r.style, accent)}`;
+      cls = `${cls} ${styleClass(r.style)}`;
       if (r.style === "link" || r.style === "mention") color = accent;
+      else if (r.style === "quote") color = muted;
+      if (r.style === "code" || r.style === "codeBlock") {
+        codeBg = props.codeBg;
+      }
       if (r.style === "link" && r.target) href = r.target;
     }
     nodes.push(
@@ -206,7 +218,8 @@ export function MrkdwnText(props: {
         class={cls}
         style={{
           ...baseStyle,
-          ...(color ? { color } : null),
+          color,
+          ...(codeBg ? { backgroundColor: codeBg } : null),
         }}
         role={href ? "link" : undefined}
         onPress={

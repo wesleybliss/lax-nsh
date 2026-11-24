@@ -938,14 +938,21 @@ export class NetSession {
   }
 
   private parseMessage(o: JsonMap): Message {
+    const selfId =
+      (this.activeTeamId && this.store.ui.spaces[this.activeTeamId]?.selfId) || "";
     const reactions: Reaction[] = [];
     for (const el of arr(o, "reactions")) {
       const r = asObj(el);
       if (!r) continue;
+      const users = arr(r, "users")
+        .map((u) => (typeof u === "string" ? u : ""))
+        .filter(Boolean);
+      const mine = !!selfId && users.includes(selfId);
       reactions.push({
         name: str(r, "name") || "",
-        count: intVal(r, "count") ?? 0,
-        mine: false,
+        count: intVal(r, "count") ?? users.length,
+        mine,
+        users,
       });
     }
     return emptyMessage({
