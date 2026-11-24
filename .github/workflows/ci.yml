@@ -1,0 +1,29 @@
+# Every push and pull request: typecheck, tests, and a Linux package build.
+name: ci
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  NSH_VERSION: v0.6.1
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install nsh
+        run: |
+          curl -fsSL https://nsh.dev/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - run: nsh check
+      - run: nsh test
+      - run: |
+          mkdir -p dist
+          nsh package --target linux -o dist
+          ls dist/Lax-*-linux-*.tar.gz

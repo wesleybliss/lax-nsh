@@ -3,6 +3,10 @@
   "id": "com.gammagamma.lax",
   "version": "1.0.0",
   "build": 1,
+  "icon": "assets/icon.png",
+  "updater": {
+    "github": "wesleybliss/lax-nsh"
+  },
   "capabilities": {
     "homeDir": true,
     "notifications": true,
@@ -36,7 +40,8 @@
         "XDG_RUNTIME_DIR",
         "DBUS_SESSION_BUS_ADDRESS",
         "LAX_STALE_SECS",
-        "LAX_DEBUG"
+        "LAX_DEBUG",
+        "LAX_NO_UPDATE"
       ]
     }
   }

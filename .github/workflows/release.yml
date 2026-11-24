@@ -1,0 +1,141 @@
+# Cuts a release: tag `vX.Y.Z` and push it, or run this workflow by hand
+# (leave the version empty for the next patch). Builds the Linux packages
+# for x86_64 and aarch64, writes `latest.json` for `nsh/updater`, and
+# publishes them with SHA256SUMS.
+# macOS and Windows are in extra-platforms.yml, by hand, until they are ready.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version, like 1.2.3 (empty: the next patch after the latest release)"
+        required: false
+
+permissions:
+  contents: write
+
+env:
+  NSH_VERSION: v0.6.1
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      tag: ${{ steps.v.outputs.tag }}
+      build: ${{ steps.v.outputs.build }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          INPUT: ${{ inputs.version }}
+        run: |
+          if [ "${GITHUB_REF_TYPE}" = tag ]; then
+              version="${GITHUB_REF_NAME#v}"
+          elif [ -n "$INPUT" ]; then
+              version="${INPUT#v}"
+          else
+              latest=$(gh release list --limit 1 --json tagName --jq '.[0].tagName // empty')
+              latest="${latest#v}"
+              if [ -z "$latest" ]; then
+                  version=0.1.0
+              else
+                  IFS=. read -r major minor patch <<<"${latest%%-*}"
+                  version="$major.$minor.$((patch + 1))"
+              fi
+          fi
+          # build must grow with every release (nsh.json); derive from nsh.json + 1
+          # when tagging from release.sh (version already written), use the file's build
+          file_ver=$(jq -r .version nsh.json)
+          file_build=$(jq -r .build nsh.json)
+          if [ "$file_ver" = "$version" ]; then
+              build=$file_build
+          else
+              build=$((file_build + 1))
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=v$version" >> "$GITHUB_OUTPUT"
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+          echo "Releasing v$version (build $build)"
+
+  linux:
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x86_64, runner: ubuntu-latest }
+          - { arch: aarch64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      BUILD: ${{ needs.version.outputs.build }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - name: Install nsh
+        run: |
+          curl -fsSL https://nsh.dev/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Sync version into nsh.json
+        run: |
+          jq --arg v "$VERSION" --argjson b "$BUILD" \
+            '.version = $v | .build = $b' nsh.json > nsh.json.tmp
+          mv nsh.json.tmp nsh.json
+      - name: Test
+        run: |
+          nsh check
+          nsh test
+      - name: Package
+        run: |
+          mkdir -p dist
+          nsh package --target linux -o dist
+          # Updater archive only: `<Name>-<version>-linux-<arch>.tar.gz`
+          ls -la dist/Lax-*-linux-*.tar.gz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-${{ matrix.arch }}
+          path: dist/Lax-*-linux-*.tar.gz
+
+  publish:
+    needs: [version, linux]
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      VERSION: ${{ needs.version.outputs.version }}
+      BUILD: ${{ needs.version.outputs.build }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - name: Install nsh
+        run: |
+          curl -fsSL https://nsh.dev/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Sync version into nsh.json
+        run: |
+          jq --arg v "$VERSION" --argjson b "$BUILD" \
+            '.version = $v | .build = $b' nsh.json > nsh.json.tmp
+          mv nsh.json.tmp nsh.json
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Manifest
+        run: |
+          ls -la dist
+          nsh update-manifest dist/Lax-*-linux-*.tar.gz -o dist
+          cd dist && sha256sum * > SHA256SUMS
+      - name: Release
+        run: |
+          gh release create "${{ needs.version.outputs.tag }}" dist/* \
+              --target "${{ github.sha }}" --title "${{ needs.version.outputs.tag }}" --generate-notes

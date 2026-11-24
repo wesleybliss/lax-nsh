@@ -46,6 +46,22 @@ nsh test          # smoke UI; does not require live Slack
 nsh package --target linux
 ```
 
+## Releases
+
+Same shape as Zig Lax: push a `vX.Y.Z` tag (or run `./release.sh`) and GitHub Actions
+builds Linux packages, writes `latest.json` for `nsh/updater`, and publishes a release.
+
+```sh
+./release.sh            # bump patch in nsh.json, tag, push → release workflow
+./release.sh --minor
+./release.sh -n         # dry run
+```
+
+Packaged apps check GitHub (`wesleybliss/lax-nsh`) on launch and every 30 minutes
+(Zig `src/app/updater.zig`). Account menu → **Check for updates**; an arrow above the
+avatar installs when a newer release is available. Set `LAX_NO_UPDATE=1` to disable.
+Dev runs (`nsh run`) never update themselves.
+
 ## Layout (mirrors Zig)
 
 | Path | Zig counterpart |
@@ -60,6 +76,8 @@ nsh package --target linux
 | `slack/desktop.ts` + `leveldb.ts` + `snappy.ts` + `cookie.ts` | `src/slack/desktop/` |
 | `slack/*` | `src/slack/` |
 | `ui/*` | `src/ui/` |
+| `appUpdater.ts` | `src/app/updater.zig` |
+| `release.sh` / `.github/workflows/` | same in Zig tree |
 | `themes/*.json` | `src/ui/themes/` |
 | `~/.config/lax/{settings,layout,state,recents}.json` | same paths as Zig |
 | `~/.config/lax/themes` + `custom/themes` | Zig theme dirs (custom wins) |
@@ -76,7 +94,8 @@ prefetch (~10 busy/unread, 600 ms gap), ping 20 s / stale 60 s (`LAX_STALE
 backoff 1…30 s, hover toolbar (recent emoji, forward, edit/delete/mark unread/save/copy),
 thread panel with `@`/`#`/`:emoji:` completion, composer completions + file drop/paste chips
 + `files.getUploadURL` upload, desktop notifications (NotifyPrefs/mutes/keywords), live
-mark-read while focused, themes rescan on Settings open.
+mark-read while focused, themes rescan on Settings open, periodic GitHub update
+checks (packaged builds) with rail tile + “Check for updates”.
 
 **Still open / partial (Zig citations):**
 

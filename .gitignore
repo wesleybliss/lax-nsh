@@ -1,2 +1,5 @@
 .nsh/
 target/
+dist/
+keys/*.secret
+*.secret

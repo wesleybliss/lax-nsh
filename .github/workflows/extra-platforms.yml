@@ -1,0 +1,71 @@
+# macOS and Windows packages, by hand. Not part of the release yet.
+# Packages land in the run's artifacts, nothing is published.
+name: extra-platforms
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version to build, like 1.2.3
+        required: true
+      build:
+        description: Build number (must grow with every release)
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  NSH_VERSION: v0.6.1
+  VERSION: ${{ inputs.version }}
+  BUILD: ${{ inputs.build }}
+
+jobs:
+  macos:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install nsh
+        run: |
+          curl -fsSL https://nsh.dev/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Version
+        run: |
+          echo "VERSION=${VERSION#v}" >> "$GITHUB_ENV"
+          jq --arg v "${VERSION#v}" --argjson b "$BUILD" \
+            '.version = $v | .build = $b' nsh.json > nsh.json.tmp
+          mv nsh.json.tmp nsh.json
+      - name: Package
+        run: |
+          mkdir -p dist
+          nsh package --target macos --arch universal -o dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: dist/*
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install nsh
+        shell: bash
+        run: |
+          curl -fsSL https://nsh.dev/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Version
+        shell: bash
+        run: |
+          echo "VERSION=${VERSION#v}" >> "$GITHUB_ENV"
+          jq --arg v "${VERSION#v}" --argjson b "$BUILD" \
+            '.version = $v | .build = $b' nsh.json > nsh.json.tmp
+          mv nsh.json.tmp nsh.json
+      - name: Package
+        shell: bash
+        run: |
+          mkdir -p dist
+          nsh package --target windows -o dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: dist/*

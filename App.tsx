@@ -9,6 +9,14 @@ import {
 } from "nsh";
 import { ResizablePanel, ResizablePanelGroup } from "nsh/base";
 import { windowState, windows } from "nsh/desktop";
+import {
+  appUpdate,
+  applyUpdate,
+  checkNow,
+  startUpdater,
+  updateCheck,
+  updateCheckToast,
+} from "./appUpdater";
 import { loadDiskCache, saveDiskCache } from "./diskCache";
 import { permalink, topViewFeedKind, type TopView } from "./models";
 import { NetSession } from "./netSession";
@@ -80,6 +88,8 @@ function App() {
   void ensureEmojiLoaded();
   void recents.load().then(() => recentEmoji.set(recents.top(3)));
   void loadDiskCache(paths, store).catch(() => undefined);
+  // Zig updater: check soon after launch, then every 30 minutes
+  startUpdater();
 
   void (async () => {
     const loaded = await settingsStore.load();
@@ -122,6 +132,18 @@ function App() {
   effect(() => {
     const id = store.state().activeTeamId;
     if (id) void saveAppState(paths, { lastTeam: id }).catch(() => undefined);
+  });
+
+  // Zig announceUpdateCheck: toast how a manual "Check for updates" went
+  effect(() => {
+    const result = updateCheck();
+    if (!result) return;
+    updateCheck.set(null);
+    const text = updateCheckToast(result, appUpdate()?.version);
+    toastVisible.set(text);
+    setTimeout(() => {
+      if (toastVisible() === text) toastVisible.set(null);
+    }, 2500);
   });
 
   // Toast, drafts, feeds, manual dialog, live mark-read, desktop notices.
@@ -267,6 +289,17 @@ function App() {
           settingsOpen.set(true);
           topView.set("none");
         }}
+        onCheckUpdates={() => {
+          toastVisible.set("Checking for updates…");
+          setTimeout(() => {
+            if (toastVisible() === "Checking for updates…") toastVisible.set(null);
+          }, 2500);
+          void checkNow(true);
+        }}
+        onApplyUpdate={() => {
+          void applyUpdate();
+        }}
+        appUpdate={() => appUpdate()}
       />
 
       <ResizablePanelGroup
