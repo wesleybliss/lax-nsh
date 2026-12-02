@@ -22,6 +22,7 @@ import {
   type User,
 } from "../models";
 import { epochMs } from "../paths";
+import { emojiForReaction } from "../slack/emoji";
 import type { ThemeColors } from "./theme";
 
 export type ChannelActions = {
@@ -29,6 +30,8 @@ export type ChannelActions = {
   onCopyName: (ch: Channel) => void;
   onCopyLink: (ch: Channel) => void;
   onOp: (channelId: string, op: ChannelOp, arg?: string) => void;
+  /** "View conversation details" / "Search in conversation". */
+  onInspect: (ch: Channel, what: "details" | "search") => void;
 };
 
 function named(ch: Channel, users: Record<string, User>): boolean {
@@ -485,6 +488,9 @@ function ChannelRow(props: {
   const mode = notifyModeFor(props.actions.notify(), ch);
   const starred = ch.place === "starred";
   const noun = isChannel ? "channel" : "conversation";
+  // The peer's status emoji after their name (custom emoji have no glyph here)
+  const statusName = ch.kind === "im" ? (user?.statusEmoji ?? "").replaceAll(":", "") : "";
+  const statusGlyph = statusName ? emojiForReaction(statusName) : null;
 
   const icon = () => {
     if (ch.kind === "im") {
@@ -512,9 +518,14 @@ function ChannelRow(props: {
     if (ch.kind === "mpim") return <Text style={{ color: tone }}>👥</Text>;
     if (ch.kind === "private") return <Text style={{ color: tone }}>🔒</Text>;
     return (
-      <Text class="text-[17px]" style={{ color: tone }}>
-        #
-      </Text>
+      <View
+        class="size-6 items-center justify-center rounded-md"
+        style={{ backgroundColor: colors().border }}
+      >
+        <Text class="text-[14px] font-semibold leading-5" style={{ color: colors().text }}>
+          #
+        </Text>
+      </View>
     );
   };
 
@@ -544,6 +555,11 @@ function ChannelRow(props: {
           >
             {label}
           </Text>
+          {statusGlyph ? (
+            <Text class="text-[14px]" tooltip={user?.statusText || undefined}>
+              {statusGlyph}
+            </Text>
+          ) : null}
           {mentions > 0 ? (
             <View
               class="min-w-[18px] items-center rounded-full px-1.5 py-0.5"
@@ -557,6 +573,24 @@ function ChannelRow(props: {
         </View>
       }
     >
+      <MenuItem disabled class="px-3 py-1">
+        <Text class="text-[12px]" style={{ color: colors().muted }}>
+          Conversation details
+        </Text>
+      </MenuItem>
+      <MenuItem
+        class="px-3 py-2 hover:bg-black/5"
+        onSelect={() => props.actions.onInspect(ch, "details")}
+      >
+        <Text style={{ color: colors().text }}>View conversation details</Text>
+      </MenuItem>
+      <MenuItem
+        class="px-3 py-2 hover:bg-black/5"
+        onSelect={() => props.actions.onInspect(ch, "search")}
+      >
+        <Text style={{ color: colors().text }}>Search in conversation</Text>
+      </MenuItem>
+      <MenuSeparator class="my-1 h-px bg-black/10" />
       <MenuItem class="px-3 py-2 hover:bg-black/5" onSelect={() => props.actions.onCopyName(ch)}>
         <Text style={{ color: colors().text }}>Copy name</Text>
       </MenuItem>

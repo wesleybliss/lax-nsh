@@ -409,7 +409,7 @@ function SliderRow(props: {
       >
         <Text style={{ color: colors().text }}>−</Text>
       </View>
-      <Text class="min-w-[40px] text-center text-[14px] leading-5" style={{ color: colors().text }}>
+      <Text class="min-w-[48px] py-0.5 text-center text-[14px] leading-6" style={{ color: colors().text }}>
         {String(props.value)}
       </Text>
       <View

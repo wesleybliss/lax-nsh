@@ -53,6 +53,8 @@ type FTeamFile = {
     is_bot?: boolean;
     image?: string;
     online?: boolean;
+    status_emoji?: string;
+    status_text?: string;
   }>;
   channels?: FChannel[];
 };
@@ -136,6 +138,8 @@ export async function saveDiskCache(paths: LaxPaths, store: Store): Promise<void
     is_bot: u.isBot,
     image: u.image,
     online: u.online,
+    status_emoji: u.statusEmoji,
+    status_text: u.statusText,
   }));
   const teamDoc: FTeamFile = {
     version: VERSION,
@@ -200,6 +204,8 @@ async function loadTeamCache(
       isBot: !!u.is_bot,
       image: u.image ?? "",
       online: !!u.online,
+      statusEmoji: u.status_emoji ?? "",
+      statusText: u.status_text ?? "",
     }));
     if (users.length) store.apply({ update: { kind: "users", users }, teamId });
 

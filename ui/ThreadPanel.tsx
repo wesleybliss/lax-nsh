@@ -1,4 +1,4 @@
-import { Scroll, signal, Text, View } from "nsh";
+import { Scroll, signal, Text, View, type PickedFile } from "nsh";
 import {
   tsClose,
   type Channel,
@@ -22,6 +22,7 @@ export function ThreadPanel(props: {
   onPendingChange?: (paths: string[]) => void;
   onFileDrop?: (uris: string[]) => void;
   onPasteFiles?: (files: File[], uris: string[]) => void;
+  onPickFiles?: (files: PickedFile[]) => void;
   onClose: () => void;
   onSend: (text: string) => void;
 }) {
@@ -138,6 +139,7 @@ export function ThreadPanel(props: {
           users={props.users}
           channels={props.channels}
           onPasteFiles={props.onPasteFiles}
+              onPickFiles={props.onPickFiles}
           testID="thread-composer"
         />
       </View>

@@ -19,7 +19,13 @@ import {
   updateCheckToast,
 } from "./appUpdater";
 import { loadDiskCache, saveDiskCache } from "./diskCache";
-import { permalink, topViewFeedKind, type TopView, type Typing } from "./models";
+import {
+  permalink,
+  topViewFeedKind,
+  type Channel,
+  type TopView,
+  type Typing,
+} from "./models";
 import { NetSession } from "./netSession";
 import { createLaxPaths } from "./paths";
 import {
@@ -35,11 +41,14 @@ import { loadAppState, saveAppState } from "./stateFile";
 import { selectedChannel, spaceOf, Store } from "./store";
 import { ChatView } from "./ui/ChatView";
 import { FeedPage } from "./ui/FeedPage";
+import { ConversationDetailsDialog } from "./ui/ConversationDetailsDialog";
+import { ConversationSearchDialog } from "./ui/ConversationSearchDialog";
 import { ManualCredentials } from "./ui/ManualCredentials";
 import { noticeBody, sendDesktopNotice } from "./ui/notify";
 import {
   addPendingPaths,
   addPendingUris,
+  addPickedFiles,
   savePastedImage,
 } from "./ui/pendingFiles";
 import { RecentsStore } from "./ui/recents";
@@ -85,6 +94,8 @@ function App() {
   const markedTs = signal("");
   const recentEmoji = signal<string[]>(recents.top(3));
   const pendingFiles = signal<string[]>([]);
+  const detailsFor = signal<Channel | null>(null);
+  const searchFor = signal<Channel | null>(null);
 
   void paths.ensureConfigDir().catch(() => undefined);
   void paths.ensureCacheDir().catch(() => undefined);
@@ -225,8 +236,18 @@ function App() {
   const applySettings = (next: Settings) => {
     const clamped = clampSettings(next);
     settings.set(clamped);
-    void settingsStore.save(clamped).catch(() => undefined);
+    void settingsStore.saveTeam(store.state().activeTeamId, clamped).catch(() => undefined);
   };
+
+  // Each workspace keeps its own settings (Zig `settings/<team>.json`).
+  const activeTeamId = computed(() => store.state().activeTeamId);
+  effect(() => {
+    const id = activeTeamId();
+    if (!id) return;
+    void settingsStore.loadTeam(id).then((loaded) => {
+      if (store.state().activeTeamId === id) settings.set(loaded);
+    });
+  });
 
   const systemDark = () => colorScheme() === "dark";
   const colors = () => resolveColors(settings(), systemDark());
@@ -374,6 +395,15 @@ function App() {
                 void Clipboard.writeText(link);
                 store.apply({ update: { kind: "toast", text: "Link copied" }, teamId: "" });
               },
+              onInspect: (ch, what) => {
+                if (what === "details") {
+                  detailsFor.set(ch);
+                  session.send({ kind: "details", channel: ch.id });
+                } else {
+                  store.clearFound();
+                  searchFor.set(ch);
+                }
+              },
               onOp: (channelId, op, arg) => {
                 if (op === "star") {
                   store.apply({
@@ -444,6 +474,20 @@ function App() {
                     void addPendingUris(paths, pendingFiles(), uris).then((next) =>
                       pendingFiles.set(next),
                     );
+                  }}
+                  onPickFiles={(picked) => {
+                    void addPickedFiles(paths, pendingFiles(), picked).then((r) => {
+                      pendingFiles.set(r.pending);
+                      if (r.skipped > 0) {
+                        store.apply({
+                          update: {
+                            kind: "toast",
+                            text: `${r.skipped} file${r.skipped === 1 ? "" : "s"} too large to attach`,
+                          },
+                          teamId: "",
+                        });
+                      }
+                    });
                   }}
                   onPasteFiles={(files, uris) => {
                     void (async () => {
@@ -583,6 +627,20 @@ function App() {
                         pendingFiles.set(next),
                       );
                     }}
+                    onPickFiles={(picked) => {
+                      void addPickedFiles(paths, pendingFiles(), picked).then((r) => {
+                        pendingFiles.set(r.pending);
+                        if (r.skipped > 0) {
+                          store.apply({
+                            update: {
+                              kind: "toast",
+                              text: `${r.skipped} file${r.skipped === 1 ? "" : "s"} too large to attach`,
+                            },
+                            teamId: "",
+                          });
+                        }
+                      });
+                    }}
                     onPasteFiles={(files, uris) => {
                       void (async () => {
                         let next = await addPendingUris(paths, pendingFiles(), uris);
@@ -708,6 +766,32 @@ function App() {
           </View>
         </ResizablePanel>
       </ResizablePanelGroup>
+
+      <ConversationDetailsDialog
+        channel={() => detailsFor()}
+        details={() => space().details}
+        users={users}
+        colors={colors}
+        onCopyId={(id) => {
+          void Clipboard.writeText(id);
+          store.apply({ update: { kind: "toast", text: "ID copied" }, teamId: "" });
+        }}
+        onClose={() => detailsFor.set(null)}
+      />
+
+      <ConversationSearchDialog
+        channel={() => searchFor()}
+        results={() => space().found}
+        users={users}
+        colors={colors}
+        onSearch={(ch, query) => session.send({ kind: "search", channel: ch.id, query })}
+        onOpenResult={(channelId) => {
+          settingsOpen.set(false)
+          topView.set("none")
+          session.send({ kind: "open", channel: channelId })
+        }}
+        onClose={() => searchFor.set(null)}
+      />
 
       <ManualCredentials
         open={() => ui().needManualReason != null && !manualDismissed()}

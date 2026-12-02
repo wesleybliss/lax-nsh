@@ -1,4 +1,5 @@
-import { openUrl, Text, View } from "nsh";
+import { Clipboard, openUrl, Text, View } from "nsh";
+import { Menu } from "nsh/desktop";
 import { expandShortcodes } from "./emoji";
 
 export type MrkdwnStyle =
@@ -152,6 +153,13 @@ function styleClass(style: MrkdwnStyle): string {
   }
 }
 
+const URL_TOOLTIP_MAX = 80;
+
+/** Real destination of a link, shortened for the hover tooltip. */
+function truncateUrl(url: string): string {
+  return url.length > URL_TOOLTIP_MAX ? `${url.slice(0, URL_TOOLTIP_MAX - 1)}…` : url;
+}
+
 /** Render mrkdwn to Text nodes (links/mentions/emoji shortcodes). */
 export function MrkdwnText(props: {
   text: string;
@@ -178,6 +186,8 @@ export function MrkdwnText(props: {
   const baseStyle = {
     color: body,
     fontSize: props.fontSize,
+    // Scale line height with the font so tall glyphs are never clipped
+    lineHeight: props.fontSize ? Math.round(props.fontSize * 1.45) : undefined,
     fontFamily: props.fontFamily || undefined,
   };
   const multiline = text.includes("\n");
@@ -213,7 +223,7 @@ export function MrkdwnText(props: {
     }
     const line = lines[lines.length - 1]!;
     const covering = runs.filter((r) => r.start <= a && r.end >= b);
-    let cls = props.class ?? "text-[15px] leading-5";
+    let cls = "";
     let color: string = body;
     let href: string | undefined;
     let codeBg: string | undefined;
@@ -230,15 +240,16 @@ export function MrkdwnText(props: {
       }
       if (r.style === "link" && r.target) href = r.target;
     }
+    // Spans of one paragraph, so a long line wraps (and selects) as a whole
     line.nodes.push(
       <Text
         class={cls}
         style={{
-          ...baseStyle,
           color,
           ...(codeBg ? { backgroundColor: codeBg } : null),
         }}
         role={href ? "link" : undefined}
+        tooltip={href ? truncateUrl(href) : undefined}
         onPress={
           href
             ? () => {
@@ -247,11 +258,29 @@ export function MrkdwnText(props: {
               }
             : undefined
         }
+        onContextMenu={
+          href
+            ? (e) => {
+                const url = href!;
+                void Menu.popup(
+                  [
+                    /^https?:\/\//i.test(url) && {
+                      label: "Open link",
+                      onSelect: () => void openUrl(url),
+                    },
+                    { label: "Copy link", onSelect: () => void Clipboard.writeText(url) },
+                  ],
+                  e.pagePosition,
+                );
+              }
+            : undefined
+        }
       >
         {slice}
       </Text>,
     );
   }
+  const lineClass = props.class ?? "text-[15px] leading-5";
   return (
     <View selectable>
       {lines.map((line) =>
@@ -259,10 +288,12 @@ export function MrkdwnText(props: {
           <View class="h-3" />
         ) : (
           <View
-            class={line.quote ? "flex-row flex-wrap border-l-2 pl-2" : "flex-row flex-wrap"}
+            class={line.quote ? "border-l-2 pl-2" : undefined}
             style={line.quote ? { borderColor: muted } : undefined}
           >
-            {line.nodes}
+            <Text class={lineClass} style={baseStyle}>
+              {line.nodes}
+            </Text>
           </View>
         ),
       )}

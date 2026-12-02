@@ -60,34 +60,65 @@ export function coerceSidebar(width: number): number {
   return Math.max(200, Math.min(520, width));
 }
 
+/** A team id names a file, so only letters and digits are allowed. */
+export function safeTeamId(id: string): boolean {
+  return /^[A-Za-z0-9]{1,32}$/.test(id);
+}
+
 export class SettingsStore {
   constructor(private paths: LaxPaths) {}
 
+  private parse(text: string): Settings {
+    const json = JSON.parse(text) as Partial<Settings>;
+    const appearance = (json.appearance as Appearance) || "system";
+    return clampSettings({
+      appearance: ["system", "light", "dark"].includes(appearance) ? appearance : "system",
+      theme: json.theme ?? "",
+      uiFont: json.uiFont ?? "",
+      chatFont: json.chatFont ?? "",
+      interfaceSize: Number(json.interfaceSize) || 100,
+      chatSize: Number(json.chatSize) || 15,
+      sidebarRow: Number(json.sidebarRow) || ROW_COMFORTABLE,
+    });
+  }
+
+  /** The shared file's settings, or defaults when it is missing or unreadable. */
   async load(): Promise<Settings> {
     try {
-      const text = await readFile(this.paths.configFile("settings.json"), "utf8");
-      const json = JSON.parse(text) as Partial<Settings>;
-      const appearance = (json.appearance as Appearance) || "system";
-      return clampSettings({
-        appearance: ["system", "light", "dark"].includes(appearance)
-          ? appearance
-          : "system",
-        theme: json.theme ?? "",
-        uiFont: json.uiFont ?? "",
-        chatFont: json.chatFont ?? "",
-        interfaceSize: Number(json.interfaceSize) || 100,
-        chatSize: Number(json.chatSize) || 15,
-        sidebarRow: Number(json.sidebarRow) || ROW_COMFORTABLE,
-      });
+      return this.parse(await readFile(this.paths.configFile("settings.json"), "utf8"));
     } catch {
       return defaultSettings();
     }
+  }
+
+  /** A workspace's settings: its own file, else the shared file's, else defaults (Zig `loadTeam`). */
+  async loadTeam(teamId: string): Promise<Settings> {
+    if (safeTeamId(teamId)) {
+      try {
+        return this.parse(
+          await readFile(this.paths.configFile(`settings/${teamId}.json`), "utf8"),
+        );
+      } catch {
+        /* no file of its own yet */
+      }
+    }
+    return this.load();
   }
 
   async save(settings: Settings): Promise<void> {
     await this.paths.ensureConfigDir();
     await writeFile(
       this.paths.configFile("settings.json"),
+      JSON.stringify(clampSettings(settings), null, 2),
+    );
+  }
+
+  /** Saves a workspace's settings to its own file (the shared file for an id that is no file name). */
+  async saveTeam(teamId: string, settings: Settings): Promise<void> {
+    if (!safeTeamId(teamId)) return this.save(settings);
+    await this.paths.ensureConfigDir();
+    await writeFile(
+      this.paths.configFile(`settings/${teamId}.json`),
       JSON.stringify(clampSettings(settings), null, 2),
     );
   }

@@ -1,4 +1,4 @@
-import { computed, List, Text, View } from "nsh";
+import { computed, List, Text, View, type PickedFile } from "nsh";
 import {
   channelTitle,
   isThreadReply,
@@ -41,6 +41,7 @@ export function ChatView(props: {
   onPendingChange?: (paths: string[]) => void;
   onFileDrop?: (uris: string[]) => void;
   onPasteFiles?: (files: File[], uris: string[]) => void;
+  onPickFiles?: (files: PickedFile[]) => void;
 }) {
   const colors = props.colors;
 
@@ -201,6 +202,7 @@ export function ChatView(props: {
               users={props.users}
               channels={props.channels}
               onPasteFiles={props.onPasteFiles}
+              onPickFiles={props.onPickFiles}
             />
           </View>
         </>

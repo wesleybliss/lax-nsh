@@ -72,6 +72,9 @@ export type User = {
   isBot: boolean;
   image: string;
   online: boolean;
+  /** Slack status, e.g. `:palm_tree:` and "On vacation". */
+  statusEmoji: string;
+  statusText: string;
 };
 
 export type Team = { id: string; name: string; url: string };
@@ -169,6 +172,28 @@ export type FeedEntry = {
 };
 
 export type FeedPage = { entries: FeedEntry[]; loaded: boolean };
+
+/** What the details dialog shows about a conversation (Zig `DetailsInfo`). */
+export type ConversationDetails = {
+  channel: string;
+  topic: string;
+  purpose: string;
+  creator: string;
+  /** Unix seconds; 0 when unknown. */
+  created: number;
+  members: number;
+  /** A DM peer's time zone label. */
+  timezone: string;
+  /** A DM peer's status text. */
+  status: string;
+};
+
+/** One search over a conversation; `query` is the text as Slack received it. */
+export type SearchResults = {
+  channel: string;
+  query: string;
+  entries: FeedEntry[];
+};
 
 export type ChannelNotify = {
   desktop?: NotifyMode | null;

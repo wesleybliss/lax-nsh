@@ -142,7 +142,7 @@ export function MessageRow(props: {
         ) : (
           <MrkdwnText
             text={m.text}
-            class="leading-5 select-text"
+            class="select-text"
             color={colors().text}
             accent={colors().accent}
             muted={colors().muted}
@@ -201,10 +201,14 @@ export function MessageRow(props: {
           <View
             role="button"
             onPress={() => props.actions.onOpenThread(m.ts)}
-            class="mt-1"
+            class="mt-2 flex-row items-center gap-1.5 self-start rounded-md px-2 py-1 hover:bg-black/5"
+            testID={`thread-replies-${m.ts}`}
           >
-            <Text class="text-[12px]" style={{ color: colors().accent }}>
+            <Text class="text-[14px] font-semibold leading-5" style={{ color: colors().accent }}>
               {`${m.replyCount} ${m.replyCount === 1 ? "reply" : "replies"}`}
+            </Text>
+            <Text class="text-[14px] leading-5" style={{ color: colors().muted }}>
+              View thread ›
             </Text>
           </View>
         ) : null}

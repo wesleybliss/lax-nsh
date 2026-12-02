@@ -94,7 +94,11 @@ prefetch (~10 busy/unread, 600 ms gap), ping 20 s / stale 60 s (`LAX_STALE
 backoff 1…30 s, hover toolbar (recent emoji, forward, edit/delete/mark unread/save/copy),
 thread panel with `@`/`#`/`:emoji:` completion, composer completions + file drop/paste chips
 + `files.getUploadURL` upload, desktop notifications (NotifyPrefs/mutes/keywords), live
-mark-read while focused, themes rescan on Settings open, periodic GitHub update
+mark-read while focused, per-workspace settings (`~/.config/lax/settings/<team>.json`, falling
+back to `settings.json`), formatting row (bold/italic/strike/link/lists/quote/code, selection
+aware) with attach/emoji/mention/send row, conversation details + in-conversation search
+(channel menu), user status emoji in DM rows, link right-click menu (open/copy),
+multi-line / cross-message text selection, themes rescan on Settings open, periodic GitHub update
 checks (packaged builds) with rail tile + “Check for updates”.
 
 **Still open / partial (Zig citations):**
@@ -105,8 +109,6 @@ checks (packaged builds) with rail tile + “Check for updates”.
   (NSH write caps); parse is Zig’s table/log+snappy with a latin1/UTF-16 decode fallback scan.
 - Cookie decrypt needs `sqlite3` + Slack Safe Storage; plaintext Cookies scan as last resort
   (`src/slack/desktop/cookie.zig`, `keyring.zig`).
-- Per-workspace settings files `~/.config/lax/settings/<team>.json` (Zig `settings.zig`) are
-  not yet loaded; shared `settings.json` is used.
 - `nsh` `writeFile` caps pasted/cached images at 8 MiB (Zig allows larger uploads up to 256 MiB
   via direct file read).
 

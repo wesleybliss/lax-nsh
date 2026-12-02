@@ -1,12 +1,14 @@
 import type {
   Channel,
   ChannelNotify,
+  ConversationDetails,
   Connection,
   FeedEntry,
   FeedKind,
   FileAttachment,
   Message,
   NotifyPrefs,
+  SearchResults,
   SectionPlace,
   SidebarMode,
   Team,
@@ -42,6 +44,8 @@ export type Update =
   | { kind: "sidebarMode"; mode: SidebarMode }
   | { kind: "notify"; prefs: NotifyPrefs }
   | { kind: "feed"; feedKind: FeedKind; entries: FeedEntry[] }
+  | { kind: "details"; details: ConversationDetails }
+  | { kind: "found"; results: SearchResults }
   | { kind: "teams"; list: Team[]; active: string }
   | { kind: "needManual"; reason: string }
   | { kind: "manualDone" }

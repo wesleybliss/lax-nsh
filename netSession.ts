@@ -63,6 +63,8 @@ export type NetCommand =
   | { kind: "markUnread"; channel: string; ts: string }
   | { kind: "typing"; channel: string }
   | { kind: "loadFeed"; feedKind: FeedKind }
+  | { kind: "details"; channel: string }
+  | { kind: "search"; channel: string; query: string }
   | { kind: "channelOp"; channel: string; op: ChannelOp; arg?: string }
   | { kind: "switchTeam"; teamId: string }
   | { kind: "setPresence"; away: boolean }
@@ -561,6 +563,8 @@ export class NetSession {
         id === "USLACKBOT",
       image: str(profile, "image_72") || str(profile, "image_48") || "",
       online: false,
+      statusEmoji: str(profile, "status_emoji") || "",
+      statusText: str(profile, "status_text") || "",
     };
   }
 
@@ -809,6 +813,12 @@ export class NetSession {
           case "loadFeed":
             await this.loadFeed(api, cmd.feedKind, team.teamId);
             break;
+          case "details":
+            await this.fetchDetails(api, cmd.channel, team.teamId);
+            break;
+          case "search":
+            await this.searchMessages(api, cmd.channel, cmd.query, team.teamId);
+            break;
           case "channelOp":
             await this.runChannelOp(api, cmd, team.teamId);
             break;
@@ -865,8 +875,11 @@ export class NetSession {
         case "hello":
         case "pong":
         case "reconnectUrl":
-        case "userInvalidated":
         case "unknown":
+          break;
+        case "userInvalidated":
+          // Profile changed (status, name, picture): fetch it again
+          void this.refreshUser(api, ev.user, team.teamId);
           break;
         case "message":
           this.emit({ kind: "message", channel: ev.channel, message: ev.message }, team.teamId);
@@ -1311,6 +1324,104 @@ export class NetSession {
     } catch {
       return null;
     }
+  }
+
+  private async refreshUser(api: SlackApi, id: string, teamId: string) {
+    if (!id) return;
+    try {
+      const res = await api.call("users.info", { user: id });
+      const u = obj(res, "user");
+      const user = u ? this.parseUser(u) : null;
+      if (user) this.emit({ kind: "users", users: [user] }, teamId);
+    } catch {
+      /* optional */
+    }
+  }
+
+  /** What a conversation is about: topic, purpose, size, and for a DM the person. */
+  private async fetchDetails(api: SlackApi, channel: string, teamId: string) {
+    let info: JsonMap | null = null
+    try {
+      const res = await api.call("conversations.info", {
+        channel,
+        include_num_members: "true",
+      })
+      info = obj(res, "channel")
+    } catch {
+      /* the dialog stays on "Loading…" */
+    }
+    if (!info) return
+    let topic = str(obj(info, "topic"), "value") || ""
+    let status = ""
+    let timezone = ""
+    if (boolVal(info, "is_im") === true) {
+      const uid = str(info, "user")
+      if (uid) {
+        try {
+          const res = await api.call("users.info", { user: uid })
+          const user = obj(res, "user")
+          const profile = obj(user, "profile")
+          timezone = str(user, "tz_label") || ""
+          topic = str(profile, "title") || ""
+          status = str(profile, "status_text") || ""
+        } catch {
+          /* optional */
+        }
+      }
+    }
+    this.emit(
+      {
+        kind: "details",
+        details: {
+          channel,
+          topic,
+          purpose: str(obj(info, "purpose"), "value") || "",
+          creator: str(info, "creator") || "",
+          created: intVal(info, "created") ?? 0,
+          members: intVal(info, "num_members") ?? 0,
+          timezone,
+          status,
+        },
+      },
+      teamId,
+    )
+  }
+
+  /** Messages matching `query` (Slack's own search syntax), newest first. */
+  private async searchMessages(
+    api: SlackApi,
+    channel: string,
+    query: string,
+    teamId: string,
+  ) {
+    const entries: FeedEntry[] = []
+    try {
+      const res = await api.call("search.messages", {
+        query,
+        count: "20",
+        sort: "timestamp",
+        sort_dir: "desc",
+      })
+      for (const el of arr(obj(res, "messages"), "matches")) {
+        const o = asObj(el)
+        if (!o) continue
+        // Search matches carry their own channel; the dialog is scoped to one
+        entries.push({
+          channel: str(obj(o, "channel"), "id") || channel,
+          ts: str(o, "ts") || "",
+          threadTs: "",
+          user: str(o, "user") || str(o, "username") || "",
+          text: str(o, "text") || "",
+          note: "",
+          replyUser: "",
+          replyText: "",
+          unread: false,
+        })
+      }
+    } catch (e) {
+      this.emit({ kind: "toast", text: `Search failed: ${errMsg(e, "error")}` })
+    }
+    this.emit({ kind: "found", results: { channel, query, entries } }, teamId)
   }
 
   private async loadFeed(api: SlackApi, kind: FeedKind, teamId: string) {

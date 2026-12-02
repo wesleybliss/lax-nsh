@@ -5,11 +5,13 @@ import {
   maxMessagesPerChannel,
   typingMs,
   type Channel,
+  type ConversationDetails,
   type FeedKind,
   type FeedPage,
   type Message,
   type NotifyPrefs,
   type Reaction,
+  type SearchResults,
   type SidebarMode,
   type Team,
   type Thread,
@@ -41,6 +43,10 @@ export type WorkspaceState = {
   sidebarMode: SidebarMode;
   notify: NotifyPrefs;
   feeds: Partial<Record<FeedKind, FeedPage>>;
+  /** The conversation details last asked for. */
+  details: ConversationDetails | null;
+  /** The last in-conversation search's results. */
+  found: SearchResults | null;
 };
 
 export type UiState = {
@@ -66,6 +72,8 @@ export const emptySpace = (): WorkspaceState => ({
   sidebarMode: "active",
   notify: emptyNotify,
   feeds: {},
+  details: null,
+  found: null,
 });
 
 export const emptyUi = (): UiState => ({
@@ -209,7 +217,10 @@ function applyToSpace(space: WorkspaceState, u: Update, selfId: string): Workspa
     }
     case "users": {
       const users = { ...space.users };
-      for (const user of u.users) users[user.id] = user;
+      // A refreshed profile doesn't know presence: keep what events told us
+      for (const user of u.users) {
+        users[user.id] = { ...user, online: user.online || (users[user.id]?.online ?? false) };
+      }
       return { ...space, users };
     }
     case "history":
@@ -343,6 +354,10 @@ function applyToSpace(space: WorkspaceState, u: Update, selfId: string): Workspa
         ...space,
         feeds: { ...space.feeds, [u.feedKind]: { entries: u.entries, loaded: true } },
       };
+    case "details":
+      return { ...space, details: u.details };
+    case "found":
+      return { ...space, found: u.results };
     case "threadOpen":
       return {
         ...space,
@@ -469,6 +484,16 @@ export class Store {
       const space = ui.spaces[team];
       if (!space) return ui;
       return { ...ui, spaces: { ...ui.spaces, [team]: { ...space, thread: null } } };
+    });
+  }
+
+  /** Forget the last search, so a reopened dialog starts empty. */
+  clearFound() {
+    this.state.update((ui) => {
+      const team = ui.activeTeamId;
+      const space = ui.spaces[team];
+      if (!space || !space.found) return ui;
+      return { ...ui, spaces: { ...ui.spaces, [team]: { ...space, found: null } } };
     });
   }
 

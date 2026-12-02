@@ -1,7 +1,8 @@
-import { signal, Text, View } from "nsh";
-import { Input } from "nsh/base";
+import { Clipboard, Picker, signal, Text, View, type InputRef, type PickedFile } from "nsh";
+import { Dialog, EmojiPicker, Input } from "nsh/base";
 import type { Channel, User } from "../models";
-import { emojiSearchContains } from "../slack/emoji";
+import { emojiNameForGlyph, emojiSearchContains } from "../slack/emoji";
+import { applyFormat, type FormatKind } from "./formatText";
 import type { ThemeColors } from "./theme";
 
 type Kind = "user" | "channel" | "emoji";
@@ -126,51 +127,25 @@ export function expandMentions(text: string, mentions: MentionMap[]): string {
   return out;
 }
 
-type FormatOp = "bold" | "italic" | "strike" | "code" | "codeblock" | "link";
+/** Zig's formatting row, left to right; a gap marks a group break. */
+const FORMAT_BUTTONS: Array<{ kind: FormatKind; label: string; tip: string; style?: string } | null> = [
+  { kind: "bold", label: "B", tip: "Bold", style: "font-bold" },
+  { kind: "italic", label: "I", tip: "Italic", style: "italic" },
+  { kind: "strike", label: "S", tip: "Strikethrough", style: "line-through" },
+  null,
+  { kind: "link", label: "🔗", tip: "Link (uses the address on the clipboard)" },
+  null,
+  { kind: "numbers", label: "1.", tip: "Numbered list" },
+  { kind: "bullets", label: "•", tip: "Bulleted list" },
+  null,
+  { kind: "quote", label: "❝", tip: "Quote" },
+  null,
+  { kind: "code", label: "</>", tip: "Code" },
+  { kind: "codeBlock", label: "{ }", tip: "Code block" },
+];
 
-function wrapSelection(
-  text: string,
-  caret: number,
-  op: FormatOp,
-): { text: string; caret: number } {
-  const before = text.slice(0, caret);
-  const after = text.slice(caret);
-  // Prefer wrapping the word under the caret when nothing is selected.
-  let start = caret;
-  let end = caret;
-  while (start > 0 && !isSpace(text[start - 1]!)) start -= 1;
-  while (end < text.length && !isSpace(text[end]!)) end += 1;
-  const selected = text.slice(start, end);
-  const left = text.slice(0, start);
-  const right = text.slice(end);
-
-  const wrap = (pre: string, post: string, placeholder: string) => {
-    const body = selected || placeholder;
-    const next = `${left}${pre}${body}${post}${right}`;
-    return { text: next, caret: left.length + pre.length + body.length };
-  };
-
-  switch (op) {
-    case "bold":
-      return wrap("*", "*", "bold");
-    case "italic":
-      return wrap("_", "_", "italic");
-    case "strike":
-      return wrap("~", "~", "struck");
-    case "code":
-      return wrap("`", "`", "code");
-    case "codeblock":
-      return wrap("```\n", "\n```", "code");
-    case "link": {
-      if (selected) {
-        const next = `${left}<${selected}|${selected}>${right}`;
-        return { text: next, caret: left.length + selected.length + 2 };
-      }
-      const next = `${before}<url|label>${after}`;
-      return { text: next, caret: before.length + 1 };
-    }
-  }
-}
+/** Slack takes ~8 MiB through `writeFile` here (see pendingFiles). */
+const PICK_MAX_BYTES = 8 << 20;
 
 export function Composer(props: {
   value: () => string;
@@ -184,6 +159,8 @@ export function Composer(props: {
   /** Zig: Enter on empty box sends just the files. */
   canSendEmpty?: boolean;
   onPasteFiles?: (files: File[], uris: string[]) => void;
+  /** The attach button picked these files. */
+  onPickFiles?: (files: PickedFile[]) => void;
   /** Hide formatting toolbar (edit bars stay compact). */
   showFormatBar?: boolean;
   testID?: string;
@@ -193,9 +170,12 @@ export function Composer(props: {
   const index = signal(0);
   const dismissedAt = signal(0);
   const mentions = signal<MentionMap[]>([]);
-  const caret = signal(0);
+  const selection = signal({ start: 0, end: 0 });
+  const caret = () => selection().end;
   const expanded = signal(false);
-  const showFmt = props.showFormatBar !== false;
+  const formatOpen = signal(props.showFormatBar !== false);
+  const emojiOpen = signal(false);
+  let inputRef: InputRef | null = null;
 
   const tok = (): Token | null => {
     const t = detect(props.value(), caret());
@@ -216,7 +196,8 @@ export function Composer(props: {
     const end = t.start + 1 + t.query.length;
     const next = props.value().slice(0, t.start) + cand.insert + props.value().slice(end);
     props.onChange(next);
-    caret.set(t.start + cand.insert.length);
+    const at = t.start + cand.insert.length;
+    selection.set({ start: at, end: at });
     if (cand.token) {
       const shown = cand.insert.trimEnd();
       const prev = mentions().filter((m) => m.shown !== shown);
@@ -232,10 +213,42 @@ export function Composer(props: {
     props.onSend(expandedText);
   };
 
-  const applyFormat = (op: FormatOp) => {
-    const next = wrapSelection(props.value(), caret(), op);
+  const format = async (kind: FormatKind) => {
+    let url: string | null = null;
+    if (kind === "link") {
+      // A link takes the address on the clipboard, if it holds one
+      try {
+        const clip = (await Clipboard.readText()).trim();
+        if (/^https?:\/\//i.test(clip)) url = clip;
+      } catch {
+        /* no clipboard */
+      }
+    }
+    const next = applyFormat(props.value(), selection(), kind, url);
     props.onChange(next.text);
-    caret.set(next.caret);
+    selection.set(next.selection);
+    inputRef?.focus();
+  };
+
+  const insertAtCaret = (text: string) => {
+    const sel = selection();
+    const from = Math.min(sel.start, sel.end);
+    const to = Math.max(sel.start, sel.end);
+    const value = props.value();
+    props.onChange(value.slice(0, from) + text + value.slice(to));
+    const at = from + text.length;
+    selection.set({ start: at, end: at });
+    inputRef?.focus();
+  };
+
+  const attach = async () => {
+    if (!props.onPickFiles) return;
+    try {
+      const picked = await Picker.pickFiles({ multiple: true, maxSize: PICK_MAX_BYTES });
+      if (picked.length > 0) props.onPickFiles(picked);
+    } catch {
+      /* cancelled */
+    }
   };
 
   const list = items();
@@ -243,15 +256,25 @@ export function Composer(props: {
   const lines = () => (expanded() ? TALL_LINES : SHORT_LINES);
   const boxH = () => Math.max(44, lines() * LINE_PX + 20);
 
-  const FmtBtn = (label: string, tip: string, op: FormatOp, testID: string) => (
+  const IconBtn = (
+    label: string,
+    tip: string,
+    onPress: () => void,
+    testID: string,
+    opts: { active?: boolean; cls?: string; large?: boolean } = {},
+  ) => (
     <View
       role="button"
       tooltip={tip}
-      onPress={() => applyFormat(op)}
-      class="size-7 items-center justify-center rounded-md hover:bg-black/5"
+      onPress={onPress}
+      class={`${opts.large ? "size-8" : "size-7"} items-center justify-center rounded-md hover:bg-black/5`}
+      style={opts.active ? { backgroundColor: colors().hover } : undefined}
       testID={testID}
     >
-      <Text class="text-[13px] font-semibold" style={{ color: colors().muted }}>
+      <Text
+        class={`${opts.large ? "text-[17px] leading-6" : "text-[13px]"} font-semibold ${opts.cls ?? ""}`}
+        style={{ color: colors().muted }}
+      >
         {label}
       </Text>
     </View>
@@ -306,32 +329,35 @@ export function Composer(props: {
         </View>
       ) : null}
 
-      {showFmt ? (
+      {formatOpen() ? (
         <View
           class="flex-row items-center gap-0.5 border-b px-1.5 py-1"
           style={{ borderColor: colors().border, backgroundColor: colors().surface }}
           testID="composer-format-bar"
         >
-          {FmtBtn("B", "Bold (*text*)", "bold", "fmt-bold")}
-          {FmtBtn("I", "Italic (_text_)", "italic", "fmt-italic")}
-          {FmtBtn("S", "Strikethrough (~text~)", "strike", "fmt-strike")}
-          {FmtBtn("`</>", "Inline code", "code", "fmt-code")}
-          {FmtBtn("{ }", "Code block", "codeblock", "fmt-codeblock")}
-          {FmtBtn("🔗", "Link", "link", "fmt-link")}
-          <View class="flex-1" />
-          <Text class="pr-1 text-[11px]" style={{ color: colors().muted }}>
-            Enter to send · Shift+Enter newline
-          </Text>
+          {FORMAT_BUTTONS.map((b) =>
+            b === null ? (
+              <View class="mx-1 h-4 w-px" style={{ backgroundColor: colors().border }} />
+            ) : (
+              IconBtn(b.label, b.tip, () => void format(b.kind), `fmt-${b.kind}`, {
+                cls: b.style,
+                large: true,
+              })
+            ),
+          )}
         </View>
       ) : null}
 
       <Input
+        ref={(r) => {
+          inputRef = r;
+        }}
         value={props.value()}
+        selectedRange={selection()}
+        onSelectionChange={(e) => selection.set({ start: e.start, end: e.end })}
         onChange={({ value }) => {
           props.onChange(value);
-          // Prefer keeping caret at end for completion; mid-line edits still work via detect on length.
-          caret.set(value.length);
-          const t = detect(value, value.length);
+          const t = detect(value, caret());
           if (!t || dismissedAt() !== t.start + 1) dismissedAt.set(0);
           index.set(0);
         }}
@@ -382,6 +408,62 @@ export function Composer(props: {
         }}
         testID="composer"
       />
+
+      <View class="flex-row items-center gap-0.5 px-1.5 pb-1.5 pt-0.5" testID="composer-actions">
+        {props.onPickFiles
+          ? IconBtn("＋", "Attach files", () => void attach(), "composer-attach")
+          : null}
+        {IconBtn("Aa", "Formatting", () => formatOpen.set(!formatOpen()), "composer-format-toggle", {
+          active: formatOpen(),
+        })}
+        {IconBtn("☺", "Emoji", () => emojiOpen.set(true), "composer-emoji")}
+        {IconBtn("@", "Mention someone", () => insertAtCaret("@"), "composer-mention")}
+        <View class="flex-1" />
+        <View
+          role="button"
+          tooltip="Send"
+          onPress={send}
+          class="h-7 w-9 items-center justify-center rounded-md"
+          style={{ backgroundColor: canSend() ? colors().accent : undefined }}
+          testID="composer-send"
+        >
+          <Text
+            class="text-[14px] font-semibold"
+            style={{ color: canSend() ? "#ffffff" : colors().muted }}
+          >
+            ➤
+          </Text>
+        </View>
+      </View>
+
+      <Dialog
+        open={emojiOpen()}
+        closeOnEscape
+        closeOnBackdropPress
+        onOpenChange={({ open }) => {
+          if (!open) emojiOpen.set(false);
+        }}
+        backdropClass="bg-black/40"
+        class="w-[360px] rounded-xl p-3 shadow-xl"
+        style={{ backgroundColor: colors().surface }}
+        accessibilityLabel="Emoji picker"
+      >
+        <EmojiPicker
+          autoFocus
+          searchable
+          columns={8}
+          class="h-[320px]"
+          searchClass="mb-2 rounded-md border px-2 py-1.5 text-[14px]"
+          searchStyle={{ borderColor: colors().border, color: colors().text }}
+          itemClass="size-9 items-center justify-center rounded-md hover:bg-black/5"
+          onSelect={({ emoji }) => {
+            const name = emojiNameForGlyph(emoji);
+            insertAtCaret(name ? `:${name}: ` : emoji);
+            emojiOpen.set(false);
+          }}
+          onCancel={() => emojiOpen.set(false)}
+        />
+      </Dialog>
     </View>
   );
 }

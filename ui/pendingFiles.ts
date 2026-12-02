@@ -5,6 +5,7 @@
  */
 import { mkdir, writeFile } from "fs/promises";
 import * as path from "path";
+import type { PickedFile } from "nsh";
 import { run } from "process";
 import type { LaxPaths } from "../paths";
 
@@ -96,4 +97,42 @@ export async function savePastedImage(
   } catch {
     return null;
   }
+}
+
+/**
+ * Stage files from the attach button (`Picker.pickFiles`) under their own
+ * names in `~/.cache/lax/pending`. Returns the new pending list; files too
+ * large to read are skipped.
+ */
+export async function addPickedFiles(
+  paths: LaxPaths,
+  current: string[],
+  picked: PickedFile[],
+): Promise<{ pending: string[]; skipped: number }> {
+  let out = [...current];
+  let skipped = 0;
+  try {
+    await paths.ensureCacheDir();
+    const dir = path.join(paths.cacheRoot, "pending");
+    await mkdir(dir, { recursive: true });
+    for (const f of picked) {
+      if (out.length >= MAX_PENDING_FILES) break;
+      if (f.status !== "read" || !f.file) {
+        skipped++;
+        continue;
+      }
+      try {
+        const bytes = new Uint8Array(await f.file.arrayBuffer());
+        const name = `${Date.now()}-${f.name.replace(/[/\\?%*:|"<>]/g, "_")}`;
+        const dest = path.join(dir, name);
+        await writeFile(dest, bytes);
+        out = addPendingPaths(out, [dest]);
+      } catch {
+        skipped++;
+      }
+    }
+  } catch {
+    skipped += picked.length;
+  }
+  return { pending: out, skipped };
 }
