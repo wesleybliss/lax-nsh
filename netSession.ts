@@ -1162,8 +1162,8 @@ export class NetSession {
         { kind: "marked", channel: cmd.channel, ts: cmd.ts, unread: 0, mentions: 0 },
         this.activeTeamId ?? "",
       );
-    } catch {
-      /* ignore */
+    } catch (e) {
+      if (this.debug) console.error("net: conversations.mark failed", cmd.channel, e);
     }
   }
 

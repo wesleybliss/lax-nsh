@@ -244,7 +244,10 @@ export function Sidebar(props: {
   return (
     <View class="flex-1" style={{ backgroundColor: colors().sidebar }} testID="sidebar">
       <View class="h-[52px] justify-center px-4">
-        <Text class="text-[15px] font-bold" style={{ color: colors().text, numberOfLines: 1 }}>
+        <Text
+          class="text-[15px] font-bold leading-5"
+          style={{ color: colors().text, numberOfLines: 1 }}
+        >
           {props.teamName() || "Lax"}
         </Text>
       </View>
@@ -297,10 +300,11 @@ export function Sidebar(props: {
                   }}
                 >
                   <Text
-                    class="text-[14px]"
+                    class="text-[14px] leading-5"
                     style={{
                       color: selected ? colors().text : colors().muted,
                       fontWeight: selected ? "600" : "400",
+                      numberOfLines: 1,
                     }}
                   >
                     {topViewLabel(r.view)}
@@ -311,7 +315,10 @@ export function Sidebar(props: {
             if (r.kind === "section") {
               return (
                 <View class="px-3 pb-1.5 pt-4">
-                  <Text class="text-[12px] font-semibold uppercase" style={{ color: colors().muted }}>
+                  <Text
+                    class="text-[12px] font-semibold uppercase leading-4"
+                    style={{ color: colors().muted }}
+                  >
                     {r.label}
                   </Text>
                 </View>
@@ -528,7 +535,7 @@ function ChannelRow(props: {
         >
           <View class="w-6 items-center justify-center">{icon()}</View>
           <Text
-            class="flex-1 text-[14px]"
+            class="flex-1 text-[14px] leading-5"
             style={{
               color: tone,
               fontWeight: unread ? "700" : "400",

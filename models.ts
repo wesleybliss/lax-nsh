@@ -131,7 +131,6 @@ export type Channel = {
   section: string;
   place: SectionPlace;
   sectionRank: number;
-  typing: Typing[];
 };
 
 export function shownInSidebar(ch: Channel, mode: SidebarMode): boolean {
@@ -284,7 +283,6 @@ export function emptyChannel(partial: Partial<Channel> & Pick<Channel, "id" | "n
     section: "",
     place: "none",
     sectionRank: 0,
-    typing: [],
     userId: null,
     ...partial,
   };

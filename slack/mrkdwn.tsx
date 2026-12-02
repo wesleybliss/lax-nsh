@@ -180,40 +180,57 @@ export function MrkdwnText(props: {
     fontSize: props.fontSize,
     fontFamily: props.fontFamily || undefined,
   };
-  if (runs.length === 0) {
+  const multiline = text.includes("\n");
+  if (runs.length === 0 && !multiline) {
     return (
       <Text class={props.class} style={baseStyle}>
         {text}
       </Text>
     );
   }
+  // Inline pieces sit in a flex row, so a "\n" inside one never breaks the line.
+  // Cut at newlines too and lay each line out as its own row.
   const cuts = new Set<number>([0, text.length]);
   for (const r of runs) {
     cuts.add(r.start);
     cuts.add(r.end);
   }
+  for (let n = text.indexOf("\n"); n >= 0; n = text.indexOf("\n", n + 1)) {
+    cuts.add(n);
+    cuts.add(n + 1);
+  }
   const points = [...cuts].sort((a, b) => a - b);
-  const nodes: ReturnType<typeof Text>[] = [];
+  type Line = { nodes: ReturnType<typeof Text>[]; quote: boolean };
+  const lines: Line[] = [{ nodes: [], quote: false }];
   for (let i = 0; i < points.length - 1; i++) {
     const a = points[i]!;
     const b = points[i + 1]!;
     if (a === b) continue;
     const slice = text.slice(a, b);
+    if (slice === "\n") {
+      lines.push({ nodes: [], quote: false });
+      continue;
+    }
+    const line = lines[lines.length - 1]!;
     const covering = runs.filter((r) => r.start <= a && r.end >= b);
     let cls = props.class ?? "text-[15px] leading-5";
     let color: string = body;
     let href: string | undefined;
     let codeBg: string | undefined;
     for (const r of covering) {
+      if (r.style === "quote") {
+        line.quote = true;
+        color = muted;
+        continue;
+      }
       cls = `${cls} ${styleClass(r.style)}`;
       if (r.style === "link" || r.style === "mention") color = accent;
-      else if (r.style === "quote") color = muted;
       if (r.style === "code" || r.style === "codeBlock") {
         codeBg = props.codeBg;
       }
       if (r.style === "link" && r.target) href = r.target;
     }
-    nodes.push(
+    line.nodes.push(
       <Text
         class={cls}
         style={{
@@ -235,5 +252,20 @@ export function MrkdwnText(props: {
       </Text>,
     );
   }
-  return <View class="flex-row flex-wrap">{nodes}</View>;
+  return (
+    <View selectable>
+      {lines.map((line) =>
+        line.nodes.length === 0 ? (
+          <View class="h-3" />
+        ) : (
+          <View
+            class={line.quote ? "flex-row flex-wrap border-l-2 pl-2" : "flex-row flex-wrap"}
+            style={line.quote ? { borderColor: muted } : undefined}
+          >
+            {line.nodes}
+          </View>
+        ),
+      )}
+    </View>
+  );
 }

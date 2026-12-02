@@ -1,4 +1,4 @@
-import { List, Text, View } from "nsh";
+import { computed, List, Text, View } from "nsh";
 import {
   channelTitle,
   isThreadReply,
@@ -6,12 +6,16 @@ import {
   tsClose,
   type Channel,
   type Message,
+  type Typing,
   type User,
 } from "../models";
 import { Composer } from "./Composer";
 import { MessageRow, type MessageRowActions } from "./MessageRow";
+import { TypingIndicator } from "./TypingIndicator";
 import { basename } from "./pendingFiles";
 import type { ThemeColors } from "./theme";
+
+const NO_MESSAGES: Message[] = [];
 
 export type MessageActions = MessageRowActions & {
   connection?: () => "connecting" | "online" | "offline";
@@ -20,6 +24,7 @@ export type MessageActions = MessageRowActions & {
 export function ChatView(props: {
   channel: () => Channel | null;
   users: () => Record<string, User>;
+  typing: () => Typing[];
   channels: () => Channel[];
   teamName: () => string;
   connectionLabel: () => string;
@@ -39,24 +44,17 @@ export function ChatView(props: {
 }) {
   const colors = props.colors;
 
-  const inverted = (): Message[] => {
-    const ch = props.channel();
-    if (!ch) return [];
-    return [...ch.messages].reverse();
-  };
+  // `channel()` is a new object on every store update (unread, typing, marks…).
+  // Derive from stable references so rows only rebuild when messages really change.
+  const messages = computed(() => props.channel()?.messages ?? NO_MESSAGES);
+  const inverted = computed(() => [...messages()].reverse());
+  const channelId = computed(() => props.channel()?.id ?? "");
+  const channelKind = computed(() => props.channel()?.kind);
 
-  const title = () => channelTitle(props.channel(), props.users());
+  const title = computed(() => channelTitle(props.channel(), props.users()));
+  const hasChannel = computed(() => props.channel() !== null);
   const resolveChannel = (id: string) =>
     props.channels().find((c) => c.id === id)?.name ?? null;
-
-  const typingLabel = () => {
-    const ch = props.channel();
-    if (!ch || ch.typing.length === 0) return "";
-    const names = ch.typing.map((t) => props.users()[t.user]?.name ?? t.user);
-    if (names.length === 1) return `${names[0]} is typing…`;
-    if (names.length === 2) return `${names[0]} and ${names[1]} are typing…`;
-    return "Several people are typing…";
-  };
 
   const pending = () => props.pendingFiles?.() ?? [];
   const conn = () => props.connection?.() ?? "online";
@@ -99,64 +97,66 @@ export function ChatView(props: {
         </View>
       </View>
 
-      {!props.channel() ? (
+      {!hasChannel() ? (
         <View class="flex-1 items-center justify-center">
           <Text style={{ color: colors().muted }}>Select a conversation</Text>
         </View>
       ) : (
         <>
-          <List
-            each={inverted()}
-            inverted
-            estimatedItemSize={72}
-            style={{ flex: 1 }}
-            contentClass="px-4 py-2"
-            keyExtractor={(m) => m.ts}
-            testID="message-list"
-            onLoadMore={() => {
-              const ch = props.channel();
-              if (ch?.hasOlder) props.onLoadOlder();
-            }}
-            empty={
-              <View class="items-center justify-center py-16">
-                <Text style={{ color: colors().muted }}>No messages yet</Text>
+          {/* Remount per channel: a reused virtual list shows the previous channel's
+              rows (and estimated heights) until the new history lands. */}
+          <Each of={[channelId()]}>
+            {() => (
+              <View selectable class="flex-1">
+                <List
+                  each={inverted()}
+                  inverted
+                  estimatedItemSize={72}
+                  style={{ flex: 1 }}
+                  contentClass="px-4 py-2"
+                  keyExtractor={(m) => m.ts}
+                  testID="message-list"
+                  onLoadMore={() => {
+                    const ch = props.channel();
+                    if (ch?.hasOlder) props.onLoadOlder();
+                  }}
+                  empty={
+                    <View class="items-center justify-center py-16">
+                      <Text style={{ color: colors().muted }}>No messages yet</Text>
+                    </View>
+                  }
+                >
+                  {(m, i) => {
+                    const msgs = inverted();
+                    const idx = i();
+                    const older = msgs[idx + 1];
+                    const msg = m();
+                    const grouped =
+                      !!older &&
+                      older.user === msg.user &&
+                      !isThreadReply(msg) &&
+                      tsClose(older.ts, msg.ts);
+                    return (
+                      <MessageRow
+                        message={msg}
+                        grouped={grouped}
+                        users={props.users()}
+                        channels={props.channels}
+                        colors={colors}
+                        chatSize={props.chatSize()}
+                        chatFont={props.chatFont()}
+                        actions={props.actions}
+                        channelId={channelId()}
+                        channelKind={channelKind()}
+                        resolveChannel={resolveChannel}
+                      />
+                    );
+                  }}
+                </List>
               </View>
-            }
-          >
-            {(m, i) => {
-              const msgs = inverted();
-              const idx = i();
-              const older = msgs[idx + 1];
-              const msg = m();
-              const grouped =
-                !!older &&
-                older.user === msg.user &&
-                !isThreadReply(msg) &&
-                tsClose(older.ts, msg.ts);
-              return (
-                <MessageRow
-                  message={msg}
-                  grouped={grouped}
-                  users={props.users()}
-                  channels={props.channels}
-                  colors={colors}
-                  chatSize={props.chatSize()}
-                  chatFont={props.chatFont()}
-                  actions={props.actions}
-                  channelId={props.channel()!.id}
-                  channelKind={props.channel()!.kind}
-                  resolveChannel={resolveChannel}
-                />
-              );
-            }}
-          </List>
-          {typingLabel() ? (
-            <View class="px-5 py-1">
-              <Text class="text-[12px]" style={{ color: colors().muted }}>
-                {typingLabel()}
-              </Text>
-            </View>
-          ) : null}
+            )}
+          </Each>
+          <TypingIndicator typing={props.typing} users={props.users} colors={colors} />
           {pending().length > 0 ? (
             <View class="flex-row flex-wrap items-center gap-2 px-5 pb-2" testID="pending-files">
               <Each of={pending().slice(0, 4)} key={(p) => p}>

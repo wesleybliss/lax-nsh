@@ -13,6 +13,7 @@ import {
   type SidebarMode,
   type Team,
   type Thread,
+  type Typing,
   type User,
   type Connection,
 } from "./models";
@@ -31,6 +32,8 @@ export type WorkspaceState = {
   teamName: string;
   users: Record<string, User>;
   channels: Channel[];
+  /** Per channel, kept out of `channels` so typing events don't touch messages or rows. */
+  typing: Record<string, Typing[]>;
   thread: Thread | null;
   connection: Connection;
   status: string;
@@ -55,6 +58,7 @@ export const emptySpace = (): WorkspaceState => ({
   teamName: "",
   users: {},
   channels: [],
+  typing: {},
   thread: null,
   connection: "connecting",
   status: "",
@@ -197,7 +201,6 @@ function applyToSpace(space: WorkspaceState, u: Update, selfId: string): Workspa
           messages: old.messages,
           historyLoaded: old.historyLoaded,
           hasOlder: old.hasOlder,
-          typing: old.typing,
           unread: old.unread || incoming.unread,
           mentions: Math.max(old.mentions, incoming.mentions),
         };
@@ -265,28 +268,24 @@ function applyToSpace(space: WorkspaceState, u: Update, selfId: string): Workspa
         }),
       };
     }
-    case "typing":
-      return {
-        ...space,
-        channels: space.channels.map((ch) => {
-          if (ch.id !== u.channel) return ch;
-          const typing = [
-            ...ch.typing.filter((t) => t.user !== u.user),
-            { user: u.user, atMs: u.atMs },
-          ].filter((t) => t.atMs + typingMs > u.atMs);
-          return { ...ch, typing };
-        }),
-      };
-    case "presence":
-      return {
-        ...space,
-        users: Object.fromEntries(
-          Object.entries(space.users).map(([k, v]) => [
-            k,
-            u.users.includes(k) ? { ...v, online: u.active } : v,
-          ]),
-        ),
-      };
+    case "typing": {
+      const typing = [
+        ...(space.typing[u.channel] ?? []).filter((t) => t.user !== u.user),
+        { user: u.user, atMs: u.atMs },
+      ].filter((t) => t.atMs + typingMs > u.atMs);
+      return { ...space, typing: { ...space.typing, [u.channel]: typing } };
+    }
+    case "presence": {
+      const changed = u.users.filter((id) => {
+        const user = space.users[id];
+        return user && user.online !== u.active;
+      })
+      // Keep `users` identity when nothing changed so rows don't rebuild.
+      if (changed.length === 0) return space;
+      const users = { ...space.users };
+      for (const id of changed) users[id] = { ...users[id]!, online: u.active };
+      return { ...space, users };
+    }
     case "marked":
       return {
         ...space,

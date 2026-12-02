@@ -1,4 +1,5 @@
 import { Scroll, Text, View } from "nsh";
+import { Select } from "nsh/base";
 import {
   CHAT_MAX,
   CHAT_MIN,
@@ -9,6 +10,7 @@ import {
   type Appearance,
   type Settings,
 } from "../settings";
+import { loadSystemFonts, systemFonts } from "./fonts";
 import {
   appearanceLabel,
   loadThemes,
@@ -25,8 +27,6 @@ const ROW_PRESETS: { value: number; label: string }[] = [
   { value: 40, label: "Comfortable" },
   { value: 52, label: "Cozy" },
 ];
-const UI_FONTS = ["", "Inter", "Noto Sans", "Source Sans 3", "IBM Plex Sans"];
-const CHAT_FONTS = ["", "Noto Serif", "Source Serif 4", "IBM Plex Serif", "Literata"];
 
 export function SettingsPage(props: {
   settings: () => Settings;
@@ -45,13 +45,15 @@ export function SettingsPage(props: {
     void loadThemes();
   };
 
+  void loadSystemFonts();
+
   return (
     <View class="flex-1" style={{ backgroundColor: colors().background }} testID="settings">
       <View
         class="h-[52px] flex-row items-center border-b px-6"
         style={{ borderColor: colors().border }}
       >
-        <Text class="flex-1 text-lg font-bold" style={{ color: colors().text }}>
+        <Text class="flex-1 text-lg font-bold leading-6" style={{ color: colors().text }}>
           Settings
         </Text>
         <View
@@ -65,11 +67,11 @@ export function SettingsPage(props: {
         </View>
       </View>
       <Scroll class="flex-1" contentClass="gap-6 px-8 py-6">
-          <Text class="text-[13px] font-semibold uppercase" style={{ color: colors().muted }}>
+          <Text class="text-[13px] font-semibold uppercase leading-4" style={{ color: colors().muted }}>
             Appearance
           </Text>
           <View class="flex-row flex-wrap items-center gap-2">
-            <Text class="w-[100px] text-[14px]" style={{ color: colors().muted }}>
+            <Text class="w-[100px] text-[14px] leading-5" style={{ color: colors().muted }}>
               Mode
             </Text>
             <Each of={APPEARANCES} key={(a) => a}>
@@ -87,7 +89,7 @@ export function SettingsPage(props: {
                     testID={`appearance-${a()}`}
                   >
                     <Text
-                      class="text-[13px]"
+                      class="text-[13px] leading-4"
                       style={{
                         color: colors().text,
                         fontWeight: selected() ? "600" : "400",
@@ -100,14 +102,14 @@ export function SettingsPage(props: {
               }}
             </Each>
             {s().appearance === "system" ? (
-              <Text class="text-[13px]" style={{ color: colors().muted }}>
+              <Text class="text-[13px] leading-4" style={{ color: colors().muted }}>
                 {props.dark() ? "Your desktop is dark" : "Your desktop is light"}
               </Text>
             ) : null}
           </View>
 
           <View class="flex-row flex-wrap gap-3">
-            <Text class="w-[100px] pt-3 text-[14px]" style={{ color: colors().muted }}>
+            <Text class="w-[100px] pt-3 text-[14px] leading-5" style={{ color: colors().muted }}>
               Theme
             </Text>
             <View class="flex-1 flex-row flex-wrap gap-3">
@@ -125,7 +127,7 @@ export function SettingsPage(props: {
                 <Text class="text-[18px]" style={{ color: colors().muted }}>
                   ↻
                 </Text>
-                <Text class="text-[12px]" style={{ color: colors().muted }}>
+                <Text class="text-[12px] leading-4" style={{ color: colors().muted }}>
                   Refresh themes
                 </Text>
               </View>
@@ -143,21 +145,23 @@ export function SettingsPage(props: {
             </View>
           </View>
 
-          <Text class="text-[13px] font-semibold uppercase" style={{ color: colors().muted }}>
+          <Text class="text-[13px] font-semibold uppercase leading-4" style={{ color: colors().muted }}>
             Typography
           </Text>
-          <FontRow
+          <FontPicker
             label="UI font"
             value={s().uiFont}
-            options={UI_FONTS}
+            defaultLabel="System default"
             colors={colors}
+            testID="font-ui"
             onChange={(v) => patch({ uiFont: v })}
           />
-          <FontRow
+          <FontPicker
             label="Chat font"
             value={s().chatFont}
-            options={CHAT_FONTS}
+            defaultLabel="Same as interface"
             colors={colors}
+            testID="font-chat"
             onChange={(v) => patch({ chatFont: v })}
           />
           <SliderRow
@@ -185,7 +189,7 @@ export function SettingsPage(props: {
             onChange={(v) => patch({ sidebarRow: v })}
           />
           <View class="flex-row flex-wrap items-center gap-2">
-            <Text class="w-[100px] text-[14px]" style={{ color: colors().muted }}>
+            <Text class="w-[100px] text-[14px] leading-5" style={{ color: colors().muted }}>
               Spacing
             </Text>
             <Each of={ROW_PRESETS} key={(p) => String(p.value)}>
@@ -201,7 +205,7 @@ export function SettingsPage(props: {
                       backgroundColor: selected() ? colors().hover : undefined,
                     }}
                   >
-                    <Text class="text-[13px]" style={{ color: colors().text }}>
+                    <Text class="text-[13px] leading-4" style={{ color: colors().text }}>
                       {p().label}
                     </Text>
                   </View>
@@ -214,14 +218,15 @@ export function SettingsPage(props: {
             class="mt-4 rounded-xl border p-4"
             style={{ borderColor: colors().border, backgroundColor: colors().surface }}
           >
-            <Text class="text-[13px] font-semibold" style={{ color: colors().muted }}>
+            <Text class="text-[13px] font-semibold leading-4" style={{ color: colors().muted }}>
               Preview
             </Text>
             <Text
-              class="mt-2"
+              class="mt-2 leading-5"
               style={{
                 color: colors().text,
                 fontSize: s().chatSize,
+                fontFamily: s().chatFont || s().uiFont || undefined,
               }}
             >
               {`The quick brown fox jumps over the lazy dog — hello from ${
@@ -257,7 +262,7 @@ function ThemeCard(props: {
       }}
       testID={`theme-${props.def.id}`}
     >
-      <Text class="text-[14px] font-semibold" style={{ color: resolved.text }}>
+      <Text class="text-[14px] font-semibold leading-5" style={{ color: resolved.text }}>
         {props.def.name}
       </Text>
       <View class="mt-2.5 flex-row gap-1.5">
@@ -277,47 +282,106 @@ function ThemeCard(props: {
   );
 }
 
-function FontRow(props: {
+function FontPicker(props: {
   label: string;
   value: string;
-  options: string[];
+  defaultLabel: string;
   colors: () => ThemeColors;
+  testID: string;
   onChange: (v: string) => void;
 }) {
   const colors = props.colors;
+  const items = () => {
+    const names = systemFonts();
+    const out: { value: string; title: string }[] = [
+      { value: "", title: props.defaultLabel },
+    ];
+    const current = props.value.trim();
+    if (
+      current &&
+      !names.some((n) => n.toLowerCase() === current.toLowerCase())
+    ) {
+      out.push({ value: current, title: current });
+    }
+    for (const name of names) out.push({ value: name, title: name });
+    return out;
+  };
+  const display = () => (props.value.trim() ? props.value : props.defaultLabel);
+
   return (
     <View class="flex-row flex-wrap items-center gap-2">
-      <Text class="w-[100px] text-[14px]" style={{ color: colors().muted }}>
+      <Text class="w-[100px] text-[14px] leading-5" style={{ color: colors().muted }}>
         {props.label}
       </Text>
-      <Each of={props.options} key={(f) => f || "default"}>
-        {(f) => {
-          const selected = () => (props.value || "") === f();
-          const label = () => (f() ? f() : "Default");
-          return (
-            <View
-              role="button"
-              onPress={() => props.onChange(f())}
-              class="rounded-md border px-3 py-1.5"
+      <Select
+        items={items()}
+        value={props.value || ""}
+        searchable
+        searchPlaceholder="Search fonts…"
+        searchAccessibilityLabel={`Search ${props.label}`}
+        accessibilityLabel={props.label}
+        cleanable={!!props.value}
+        placement="bottom"
+        align="start"
+        testID={props.testID}
+        popupClass="min-w-[280px] max-h-[320px] rounded-lg border shadow-lg"
+        popupStyle={{
+          borderColor: colors().border,
+          backgroundColor: colors().surface,
+        }}
+        listClass="py-1"
+        searchClass="mx-2 mt-2 mb-1 rounded-md border px-2 py-1.5 text-[13px]"
+        searchStyle={{
+          borderColor: colors().border,
+          color: colors().text,
+          backgroundColor: colors().background,
+        }}
+        itemClass="px-3 py-2 hover:bg-black/5 focus:bg-black/5 selected:bg-black/10"
+        itemStyle={{ color: colors().text, fontSize: 14, lineHeight: 20 }}
+        empty={
+          <View class="px-3 py-4">
+            <Text class="text-[13px] leading-4" style={{ color: colors().muted }}>
+              No fonts match
+            </Text>
+          </View>
+        }
+        trigger={
+          <View
+            class="min-w-[280px] flex-row items-center gap-2 rounded-md border px-3 py-2"
+            style={{
+              borderColor: colors().border,
+              backgroundColor: colors().surface,
+            }}
+          >
+            <Text
+              class="flex-1 text-[14px] leading-5"
               style={{
-                borderColor: selected() ? colors().accent : colors().border,
-                backgroundColor: selected() ? colors().hover : undefined,
+                color: colors().text,
+                fontFamily: props.value || undefined,
+                numberOfLines: 1,
               }}
             >
-              <Text
-                class="text-[13px]"
-                style={{
-                  color: colors().text,
-                  fontFamily: f() || undefined,
-                  fontWeight: selected() ? "600" : "400",
-                }}
-              >
-                {label()}
-              </Text>
-            </View>
-          );
-        }}
-      </Each>
+              {display()}
+            </Text>
+            <Text class="text-[12px]" style={{ color: colors().muted }}>
+              ▾
+            </Text>
+          </View>
+        }
+        renderItem={(entry) => (
+          <Text
+            class="text-[14px] leading-5"
+            style={{
+              color: colors().text,
+              fontFamily: entry.value || undefined,
+              numberOfLines: 1,
+            }}
+          >
+            {entry.title}
+          </Text>
+        )}
+        onChange={({ value }) => props.onChange(value ?? "")}
+      />
     </View>
   );
 }
@@ -334,7 +398,7 @@ function SliderRow(props: {
   const step = Math.max(1, Math.round((props.max - props.min) / 20));
   return (
     <View class="flex-row flex-wrap items-center gap-3">
-      <Text class="w-[100px] text-[14px]" style={{ color: colors().muted }}>
+      <Text class="w-[100px] text-[14px] leading-5" style={{ color: colors().muted }}>
         {props.label}
       </Text>
       <View
@@ -345,7 +409,7 @@ function SliderRow(props: {
       >
         <Text style={{ color: colors().text }}>−</Text>
       </View>
-      <Text class="min-w-[40px] text-center text-[14px]" style={{ color: colors().text }}>
+      <Text class="min-w-[40px] text-center text-[14px] leading-5" style={{ color: colors().text }}>
         {String(props.value)}
       </Text>
       <View

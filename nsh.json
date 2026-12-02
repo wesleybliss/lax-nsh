@@ -33,7 +33,7 @@
       ]
     },
     "process": {
-      "execute": ["secret-tool", "cp", "rm", "mkdir", "notify-send", "sqlite3"],
+      "execute": ["secret-tool", "cp", "rm", "mkdir", "notify-send", "sqlite3", "fc-list"],
       "env": [
         "XDG_CONFIG_HOME",
         "XDG_CACHE_HOME",

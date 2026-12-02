@@ -86,6 +86,7 @@ export function MessageRow(props: {
         <Avatar
           name={author}
           src={authorUser?.image || undefined}
+          fallbackDelay={150}
           class="mt-0.5 size-9"
           imageClass="rounded-lg"
           fallbackClass="items-center justify-center rounded-lg text-sm font-semibold text-white"

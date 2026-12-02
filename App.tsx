@@ -1,6 +1,7 @@
 import {
   Clipboard,
   colorScheme,
+  computed,
   effect,
   mount,
   signal,
@@ -18,7 +19,7 @@ import {
   updateCheckToast,
 } from "./appUpdater";
 import { loadDiskCache, saveDiskCache } from "./diskCache";
-import { permalink, topViewFeedKind, type TopView } from "./models";
+import { permalink, topViewFeedKind, type TopView, type Typing } from "./models";
 import { NetSession } from "./netSession";
 import { createLaxPaths } from "./paths";
 import {
@@ -42,6 +43,7 @@ import {
   savePastedImage,
 } from "./ui/pendingFiles";
 import { RecentsStore } from "./ui/recents";
+import { loadSystemFonts } from "./ui/fonts";
 import { SettingsPage } from "./ui/SettingsPage";
 import { Sidebar } from "./ui/Sidebar";
 import { ThreadPanel } from "./ui/ThreadPanel";
@@ -49,6 +51,8 @@ import { isDarkMode, loadThemes, resetThemeCatalog, resolveColors } from "./ui/t
 import { WorkspaceRail } from "./ui/WorkspaceRail";
 
 /** Lax (NSH): clone of Zig Lax (`/home/wes/dev/lax-slack-clone`). */
+
+const NO_TYPING: Typing[] = [];
 
 function App() {
   const paths = createLaxPaths();
@@ -229,7 +233,12 @@ function App() {
   const dark = () => isDarkMode(settings(), systemDark());
   const ui = () => store.state();
   const space = () => spaceOf(ui());
-  const channel = () => selectedChannel(ui());
+  // Computeds only notify when the reference changes, so typing events
+  // (which only touch `space.typing`) don't re-run the chat or sidebar.
+  const channel = computed(() => selectedChannel(ui()));
+  const users = computed(() => space().users);
+  const channels = computed(() => space().channels);
+  const typing = computed(() => space().typing[channel()?.id ?? ""] ?? NO_TYPING);
   const self = () => space().users[space().selfId];
   const zoom = () => settings().interfaceSize / 100;
 
@@ -259,6 +268,8 @@ function App() {
         paddingBottom: "env(keyboard-inset-height)",
         scale: zoom(),
         transformOrigin: "top left",
+        // Zig `family_override`: UI font applies app-wide; chat overrides per message.
+        ...(settings().uiFont ? { fontFamily: settings().uiFont } : {}),
       }}
     >
       <WorkspaceRail
@@ -286,6 +297,7 @@ function App() {
           // Zig: Settings rescans `themes/` + `custom/themes/` when it opens
           resetThemeCatalog();
           void loadThemes();
+          void loadSystemFonts();
           settingsOpen.set(true);
           topView.set("none");
         }}
@@ -322,8 +334,8 @@ function App() {
         >
           <Sidebar
             teamName={teamName}
-            channels={() => space().channels}
-            users={() => space().users}
+            channels={channels}
+            users={users}
             selfId={() => space().selfId}
             selectedId={() =>
               !settingsOpen() && topView() === "none" ? ui().selectedChannelId : null
@@ -397,8 +409,8 @@ function App() {
                   const k = topViewFeedKind(topView());
                   return k ? space().feeds[k] : null;
                 }}
-                channels={() => space().channels}
-                users={() => space().users}
+                channels={channels}
+                users={users}
                 colors={colors}
                 onOpenEntry={(channelId, threadTs) => {
                   topView.set("none");
@@ -412,8 +424,9 @@ function App() {
               <>
                 <ChatView
                   channel={channel}
-                  users={() => space().users}
-                  channels={() => space().channels}
+                  users={users}
+                  channels={channels}
+                  typing={typing}
                   teamName={teamName}
                   connectionLabel={connectionLabel}
                   connection={() => space().connection}
@@ -482,7 +495,7 @@ function App() {
                     selfId: () => space().selfId,
                     teamUrl: () =>
                       ui().teams.find((t) => t.id === ui().activeTeamId)?.url ?? "",
-                    channels: () => space().channels,
+                    channels,
                     recentEmoji: () => recentEmoji(),
                     downloadFile: (url) => session.downloadFile(url),
                     onFileSaved: (p) => {
@@ -558,8 +571,8 @@ function App() {
                 {space().thread ? (
                   <ThreadPanel
                     thread={() => space().thread!}
-                    users={() => space().users}
-                    channels={() => space().channels}
+                    users={users}
+                    channels={channels}
                     chatSize={() => settings().chatSize}
                     chatFont={() => settings().chatFont}
                     colors={colors}
@@ -591,7 +604,7 @@ function App() {
                       selfId: () => space().selfId,
                       teamUrl: () =>
                         ui().teams.find((t) => t.id === ui().activeTeamId)?.url ?? "",
-                      channels: () => space().channels,
+                      channels,
                       recentEmoji: () => recentEmoji(),
                       downloadFile: (url) => session.downloadFile(url),
                       onFileSaved: (p) => {
