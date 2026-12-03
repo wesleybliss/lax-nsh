@@ -251,8 +251,8 @@ export function Composer(props: {
     }
   };
 
-  const list = items();
-  const active = Math.min(index(), Math.max(0, list.length - 1));
+  // Read through accessors: the list changes with every keystroke and caret move
+  const active = () => Math.min(index(), Math.max(0, items().length - 1));
   const lines = () => (expanded() ? TALL_LINES : SHORT_LINES);
   const boxH = () => Math.max(44, lines() * LINE_PX + 20);
 
@@ -303,20 +303,20 @@ export function Composer(props: {
         </Text>
       </View>
 
-      {list.length > 0 ? (
+      {items().length > 0 ? (
         <View
           class="absolute bottom-full left-0 right-0 z-20 mb-1 max-h-[220px] overflow-hidden rounded-lg border shadow-lg"
           style={{ backgroundColor: colors().surface, borderColor: colors().border }}
           testID="composer-complete"
         >
-          <Each of={list} key={(c) => c.label}>
+          <Each of={items()} key={(c) => c.label}>
             {(c, i) => (
               <View
                 role="button"
                 onPress={() => accept(c())}
                 class="flex-row items-center gap-2 px-3 py-1.5"
                 style={{
-                  backgroundColor: i() === active ? colors().hover : undefined,
+                  backgroundColor: i() === active() ? colors().hover : undefined,
                 }}
               >
                 {c().glyph ? <Text class="text-[15px]">{c().glyph}</Text> : null}
@@ -362,8 +362,9 @@ export function Composer(props: {
           index.set(0);
         }}
         onSubmit={() => {
-          if (list.length > 0) {
-            accept(list[active]!);
+          const cur = items();
+          if (cur.length > 0) {
+            accept(cur[active()]!);
             return;
           }
           send();
@@ -391,7 +392,7 @@ export function Composer(props: {
           }
         }}
         captureKeys={
-          list.length > 0
+          items().length > 0
             ? ["ArrowUp", "ArrowDown", "Tab", "Escape", "Enter"]
             : "none"
         }

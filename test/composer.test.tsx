@@ -34,3 +34,17 @@ test("the mention button types an @", async () => {
     await app.press("id:composer-mention")
     expect(app.value("id:composer")).toBe("@")
 })
+
+test("typing @ and a name lists matching users", async () => {
+    const app = await open("./ComposerFixture.tsx", desktop)
+    await app.type("id:composer", "hi @al")
+    expect(app.shows("id:composer-complete")).toBe(true)
+    expect(app.shows("text:@alice")).toBe(true)
+    expect(app.shows("text:@bob")).toBe(false)
+})
+
+test("typing # and a name lists matching channels", async () => {
+    const app = await open("./ComposerFixture.tsx", desktop)
+    await app.type("id:composer", "#gen")
+    expect(app.shows("text:#general")).toBe(true)
+})
