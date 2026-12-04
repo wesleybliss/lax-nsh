@@ -1,8 +1,8 @@
 {
   "name": "Lax",
   "id": "com.gammagamma.lax",
-  "version": "1.0.0",
-  "build": 1,
+  "version": "1.1.0",
+  "build": 2,
   "icon": "assets/icon.png",
   "updater": {
     "github": "wesleybliss/lax-nsh"
@@ -12,9 +12,16 @@
     "notifications": true,
     "statusBar": true,
     "application": true,
-    "openUrl": { "schemes": ["https", "http"] },
+    "openUrl": {
+      "schemes": [
+        "https",
+        "http"
+      ]
+    },
     "network": {
-      "hosts": ["*"]
+      "hosts": [
+        "*"
+      ]
     },
     "fs": {
       "read": [
@@ -33,7 +40,15 @@
       ]
     },
     "process": {
-      "execute": ["secret-tool", "cp", "rm", "mkdir", "notify-send", "sqlite3", "fc-list"],
+      "execute": [
+        "secret-tool",
+        "cp",
+        "rm",
+        "mkdir",
+        "notify-send",
+        "sqlite3",
+        "fc-list"
+      ],
       "env": [
         "XDG_CONFIG_HOME",
         "XDG_CACHE_HOME",
