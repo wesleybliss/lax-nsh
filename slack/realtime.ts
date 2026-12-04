@@ -67,8 +67,8 @@ export class RealtimeSocket {
   }
 
   async next(timeoutMs = 1000): Promise<string | null> {
-    if (this.closed || !this.conn) return null;
     if (this.pending.length > 0) return this.pending.shift()!;
+    if (this.closed || !this.conn) return null;
     return await new Promise<string | null>((resolve) => {
       this.waiter = resolve;
       setTimeout(() => {
@@ -103,6 +103,10 @@ export class RealtimeSocket {
     this.conn = null;
     await this.readLoop?.catch(() => undefined);
     this.readLoop = null;
+  }
+
+  get hasPending(): boolean {
+    return this.pending.length > 0;
   }
 
   get isClosed(): boolean {

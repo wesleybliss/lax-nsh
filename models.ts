@@ -42,6 +42,21 @@ export function topViewFeedKind(v: TopView): FeedKind | null {
   return null;
 }
 
+/** Threads with unread replies, or drafts waiting to be sent — sidebar row is bold. */
+export function topViewNeedsAttention(
+  v: TopView,
+  feeds: Partial<Record<FeedKind, FeedPage>>,
+): boolean {
+  const kind = topViewFeedKind(v);
+  if (!kind) return false;
+  const entries = feeds[kind]?.entries ?? [];
+  for (const e of entries) {
+    if (kind === "threads" && e.unread) return true;
+    if (kind === "drafts" && e.note === "Draft") return true;
+  }
+  return false;
+}
+
 export function parseSidebarMode(value: string | null | undefined): SidebarMode {
   switch (value) {
     case null:
@@ -107,6 +122,8 @@ export type Message = {
   subtype?: string | null;
   reactions: Reaction[];
   replyCount: number;
+  /** ts of the newest reply already counted in replyCount. */
+  latestReply: string;
   files: FileAttachment[];
   hidden: boolean;
 };
@@ -318,6 +335,7 @@ export function emptyMessage(partial: Partial<Message> & Pick<Message, "ts">): M
     text: "",
     reactions: [],
     replyCount: 0,
+    latestReply: "",
     files: [],
     hidden: false,
     ...partial,

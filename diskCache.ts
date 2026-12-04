@@ -6,6 +6,7 @@ import {
   emptyMessage,
   type Channel,
   type ChannelKind,
+  type FileAttachment,
   type Message,
   type SectionPlace,
   type SidebarMode,
@@ -26,6 +27,10 @@ type FMessage = {
   thread_ts?: string | null;
   subtype?: string | null;
   reply_count?: number;
+  latest_reply?: string;
+  bot_name?: string | null;
+  hidden?: boolean;
+  files?: FileAttachment[];
   reactions?: FReaction[];
 };
 type FChannel = {
@@ -70,7 +75,7 @@ async function atomicWrite(filePath: string, data: string): Promise<void> {
   await rename(tmp, filePath);
 }
 
-function toFMessage(m: Message): FMessage {
+export function toFMessage(m: Message): FMessage {
   return {
     ts: m.ts,
     user: m.user,
@@ -78,6 +83,10 @@ function toFMessage(m: Message): FMessage {
     thread_ts: m.threadTs,
     subtype: m.subtype,
     reply_count: m.replyCount,
+    latest_reply: m.latestReply,
+    bot_name: m.botName,
+    hidden: m.hidden,
+    files: m.files,
     reactions: m.reactions.map((r) => ({
       name: r.name,
       count: r.count,
@@ -87,7 +96,7 @@ function toFMessage(m: Message): FMessage {
   };
 }
 
-function fromFMessage(m: FMessage): Message {
+export function fromFMessage(m: FMessage): Message {
   return emptyMessage({
     ts: m.ts,
     user: m.user,
@@ -95,6 +104,10 @@ function fromFMessage(m: FMessage): Message {
     threadTs: m.thread_ts,
     subtype: m.subtype,
     replyCount: m.reply_count ?? 0,
+    latestReply: m.latest_reply ?? "",
+    botName: m.bot_name,
+    hidden: m.hidden ?? false,
+    files: m.files ?? [],
     reactions: (m.reactions ?? []).map((r) => ({
       name: r.name,
       count: r.count,

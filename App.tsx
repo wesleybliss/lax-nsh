@@ -23,11 +23,12 @@ import {
   permalink,
   topViewFeedKind,
   type Channel,
+  type FeedKind,
   type TopView,
   type Typing,
 } from "./models";
 import { NetSession } from "./netSession";
-import { createLaxPaths } from "./paths";
+import { createLaxPaths, epochMs } from "./paths";
 import {
   clampSettings,
   coerceSidebar,
@@ -96,6 +97,10 @@ function App() {
   const pendingFiles = signal<string[]>([]);
   const detailsFor = signal<Channel | null>(null);
   const searchFor = signal<Channel | null>(null);
+  // Zig sidebar: keep Threads/Drafts feeds fresh so their top rows can bold.
+  const FEED_REFRESH_MS = 30_000;
+  const feedAskedMs: Record<FeedKind, number> = { threads: 0, drafts: 0, saved: 0 };
+  let feedTeamId = "";
 
   void paths.ensureConfigDir().catch(() => undefined);
   void paths.ensureCacheDir().catch(() => undefined);
@@ -187,12 +192,27 @@ function App() {
       pendingFiles.set([]);
     }
 
-    const feedKind = topViewFeedKind(topView());
-    if (feedKind) {
-      const page = spaceOf(ui).feeds[feedKind];
-      if (!page || !page.loaded) {
-        session.send({ kind: "loadFeed", feedKind });
-      }
+    // Rows bold from these feeds, so keep them fresh while the sidebar shows
+    // (Zig `refreshFeed` for threads + drafts every frame, throttled to 30s).
+    const teamId = ui.activeTeamId ?? "";
+    if (teamId !== feedTeamId) {
+      feedTeamId = teamId;
+      feedAskedMs.threads = 0;
+      feedAskedMs.drafts = 0;
+      feedAskedMs.saved = 0;
+    }
+    const refreshFeed = (kind: FeedKind) => {
+      if (!teamId) return;
+      const now = epochMs();
+      if (feedAskedMs[kind] !== 0 && now - feedAskedMs[kind] <= FEED_REFRESH_MS) return;
+      feedAskedMs[kind] = now;
+      session.send({ kind: "loadFeed", feedKind: kind });
+    };
+    if (spaceOf(ui).connection === "online") {
+      refreshFeed("threads");
+      refreshFeed("drafts");
+      const open = topViewFeedKind(topView());
+      if (open) refreshFeed(open);
     }
 
     // Live mark-read (Zig afterUpdates): focused + selected channel's latest.
@@ -362,6 +382,7 @@ function App() {
               !settingsOpen() && topView() === "none" ? ui().selectedChannelId : null
             }
             topView={() => (settingsOpen() ? "none" : topView())}
+            feeds={() => space().feeds}
             sidebarMode={() => space().sidebarMode}
             rowHeight={() => settings().sidebarRow}
             colors={colors}

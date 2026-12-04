@@ -7,6 +7,7 @@ import {
 } from "../models";
 import { Composer } from "./Composer";
 import { MessageRow, type MessageRowActions } from "./MessageRow";
+import { createMessageEdit } from "./messageEdit";
 import { basename } from "./pendingFiles";
 import type { ThemeColors } from "./theme";
 
@@ -27,6 +28,7 @@ export function ThreadPanel(props: {
   onSend: (text: string) => void;
 }) {
   const draft = signal("");
+  const edit = createMessageEdit();
   const colors = props.colors;
   const pending = () => props.pendingFiles?.() ?? [];
   const channelId = () => props.thread().channel;
@@ -72,31 +74,28 @@ export function ThreadPanel(props: {
       ) : (
         <Scroll class="flex-1" contentClass="gap-0 px-2 py-2">
           <Each of={props.thread().messages} key={(m) => m.ts}>
-            {(m, i) => {
-              const msgs = props.thread().messages;
-              const idx = i();
-              const prev = idx > 0 ? msgs[idx - 1] : null;
-              const msg = m();
-              const grouped =
-                !!prev && prev.user === msg.user && tsClose(prev.ts, msg.ts);
-              return (
-                <MessageRow
-                  message={msg}
-                  grouped={grouped}
-                  users={props.users()}
-                  channels={props.channels ?? (() => [])}
-                  colors={colors}
-                  chatSize={props.chatSize()}
-                  chatFont={props.chatFont()}
-                  actions={props.actions}
-                  channelId={channelId()}
-                  channelKind={channelKind()}
-                  inThread
-                  showReplyCount={false}
-                  resolveChannel={resolveChannel}
-                />
-              );
-            }}
+            {(m, i) => (
+              <MessageRow
+                message={m}
+                grouped={() => {
+                  const msg = m();
+                  const prev = props.thread().messages[i() - 1];
+                  return !!prev && prev.user === msg.user && tsClose(prev.ts, msg.ts);
+                }}
+                users={props.users}
+                channels={props.channels ?? (() => [])}
+                colors={colors}
+                chatSize={props.chatSize}
+                chatFont={props.chatFont}
+                actions={props.actions}
+                edit={edit}
+                channelId={channelId}
+                channelKind={channelKind}
+                inThread
+                showReplyCount={false}
+                resolveChannel={resolveChannel}
+              />
+            )}
           </Each>
         </Scroll>
       )}

@@ -11,6 +11,7 @@ import {
 } from "../models";
 import { Composer } from "./Composer";
 import { MessageRow, type MessageRowActions } from "./MessageRow";
+import { createMessageEdit } from "./messageEdit";
 import { TypingIndicator } from "./TypingIndicator";
 import { basename } from "./pendingFiles";
 import type { ThemeColors } from "./theme";
@@ -44,6 +45,7 @@ export function ChatView(props: {
   onPickFiles?: (files: PickedFile[]) => void;
 }) {
   const colors = props.colors;
+  const edit = createMessageEdit();
 
   // `channel()` is a new object on every store update (unread, typing, marks…).
   // Derive from stable references so rows only rebuild when messages really change.
@@ -127,32 +129,31 @@ export function ChatView(props: {
                     </View>
                   }
                 >
-                  {(m, i) => {
-                    const msgs = inverted();
-                    const idx = i();
-                    const older = msgs[idx + 1];
-                    const msg = m();
-                    const grouped =
-                      !!older &&
-                      older.user === msg.user &&
-                      !isThreadReply(msg) &&
-                      tsClose(older.ts, msg.ts);
-                    return (
-                      <MessageRow
-                        message={msg}
-                        grouped={grouped}
-                        users={props.users()}
-                        channels={props.channels}
-                        colors={colors}
-                        chatSize={props.chatSize()}
-                        chatFont={props.chatFont()}
-                        actions={props.actions}
-                        channelId={channelId()}
-                        channelKind={channelKind()}
-                        resolveChannel={resolveChannel}
-                      />
-                    );
-                  }}
+                  {(m, i) => (
+                    <MessageRow
+                      message={m}
+                      grouped={() => {
+                        const msg = m();
+                        const older = inverted()[i() + 1];
+                        return (
+                          !!older &&
+                          older.user === msg.user &&
+                          !isThreadReply(msg) &&
+                          tsClose(older.ts, msg.ts)
+                        );
+                      }}
+                      users={props.users}
+                      channels={props.channels}
+                      colors={colors}
+                      chatSize={props.chatSize}
+                      chatFont={props.chatFont}
+                      actions={props.actions}
+                      edit={edit}
+                      channelId={channelId}
+                      channelKind={channelKind}
+                      resolveChannel={resolveChannel}
+                    />
+                  )}
                 </List>
               </View>
             )}

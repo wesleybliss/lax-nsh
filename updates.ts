@@ -30,13 +30,21 @@ export type Update =
   | { kind: "threadOpen"; channel: string; threadTs: string }
   | { kind: "threadHistory"; channel: string; threadTs: string; messages: Message[] }
   | { kind: "threadMessage"; channel: string; threadTs: string; message: Message }
-  | { kind: "replyCount"; channel: string; ts: string; count: number }
+  | { kind: "replyCount"; channel: string; ts: string; count: number; latestReply?: string }
   | { kind: "reaction"; channel: string; ts: string; name: string; user: string; added: boolean }
   | { kind: "typing"; channel: string; user: string; atMs: number }
   | { kind: "presence"; users: string[]; active: boolean }
   | { kind: "message"; channel: string; message: Message }
-  | { kind: "edited"; channel: string; ts: string; text: string; files: FileAttachment[] }
-  | { kind: "deleted"; channel: string; ts: string }
+  | {
+      kind: "edited";
+      channel: string;
+      ts: string;
+      text: string;
+      files: FileAttachment[];
+      replyCount?: number;
+      latestReply?: string;
+    }
+  | { kind: "deleted"; channel: string; ts: string; threadTs?: string | null }
   | { kind: "marked"; channel: string; ts: string; unread?: number | null; mentions?: number | null }
   | { kind: "unreads"; items: UnreadInfo[] }
   | { kind: "left"; channel: string }

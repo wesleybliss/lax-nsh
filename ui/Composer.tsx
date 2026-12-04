@@ -1,4 +1,4 @@
-import { Clipboard, Picker, signal, Text, View, type InputRef, type PickedFile } from "nsh";
+import { Clipboard, effect, keymap, Picker, signal, Text, View, type InputRef, type PickedFile } from "nsh";
 import { Dialog, EmojiPicker, Input } from "nsh/base";
 import type { Channel, User } from "../models";
 import { emojiNameForGlyph, emojiSearchContains } from "../slack/emoji";
@@ -256,6 +256,27 @@ export function Composer(props: {
   const lines = () => (expanded() ? TALL_LINES : SHORT_LINES);
   const boxH = () => Math.max(44, lines() * LINE_PX + 20);
 
+  // <Input> swallows caret keys and does not report them on onKeyDown; bind
+  // while the menu is open so keymap runs first (`when: "always"`).
+  effect(() => {
+    if (items().length === 0) return;
+    return keymap.bind(
+      {
+        up: () => index.set(index() === 0 ? items().length - 1 : index() - 1),
+        down: () => index.set((index() + 1) % items().length),
+        tab: () => {
+          const cur = items();
+          if (cur.length > 0) accept(cur[active()]!);
+        },
+        escape: () => {
+          const t = tok();
+          if (t) dismissedAt.set(t.start + 1);
+        },
+      },
+      { when: "always", repeat: true },
+    );
+  });
+
   const IconBtn = (
     label: string,
     tip: string,
@@ -377,25 +398,7 @@ export function Composer(props: {
           props.onPasteFiles(files, uris);
         }}
         pasteBehavior={props.onPasteFiles ? "report" : "insert"}
-        onKeyDown={(e) => {
-          const cur = items();
-          if (cur.length === 0) return;
-          if (e.key === "ArrowUp") {
-            index.set(index() === 0 ? cur.length - 1 : index() - 1);
-          } else if (e.key === "ArrowDown") {
-            index.set((index() + 1) % cur.length);
-          } else if (e.key === "Tab") {
-            accept(cur[Math.min(index(), cur.length - 1)]!);
-          } else if (e.key === "Escape") {
-            const t = tok();
-            if (t) dismissedAt.set(t.start + 1);
-          }
-        }}
-        captureKeys={
-          items().length > 0
-            ? ["ArrowUp", "ArrowDown", "Tab", "Escape", "Enter"]
-            : "none"
-        }
+        captureKeys={items().length > 0 ? ["Enter"] : "none"}
         multiline
         submitBehavior="submit"
         returnKeyType="send"

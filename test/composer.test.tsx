@@ -48,3 +48,21 @@ test("typing # and a name lists matching channels", async () => {
     await app.type("id:composer", "#gen")
     expect(app.shows("text:#general")).toBe(true)
 })
+
+test("arrow down moves autocomplete selection then enter accepts it", async () => {
+    const app = await open("./ComposerFixture.tsx", desktop)
+    await app.type("id:composer", "@")
+    expect(app.shows("id:composer-complete")).toBe(true)
+    await app.keyboard.press("down")
+    await app.keyboard.press("Enter")
+    expect(app.value("id:composer")).toBe("@bob ")
+})
+
+test("escape dismisses autocomplete", async () => {
+    const app = await open("./ComposerFixture.tsx", desktop)
+    await app.type("id:composer", "@al")
+    expect(app.shows("id:composer-complete")).toBe(true)
+    await app.keyboard.press("escape")
+    expect(app.shows("id:composer-complete")).toBe(false)
+    expect(app.value("id:composer")).toBe("@al")
+})

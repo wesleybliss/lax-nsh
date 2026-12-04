@@ -25,8 +25,7 @@ export function Attachments(props: {
   download?: (url: string) => Promise<Uint8Array>;
   onSaved?: (path: string) => void;
 }) {
-  if (props.files.length === 0) return null;
-  return (
+  return props.files.length === 0 ? null : (
     <View class="mt-1 flex-row flex-wrap gap-2">
       <Each of={props.files} key={(f) => f.id || f.url || f.name}>
         {(f) => (

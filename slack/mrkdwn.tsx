@@ -161,7 +161,14 @@ function truncateUrl(url: string): string {
 }
 
 /** Render mrkdwn to Text nodes (links/mentions/emoji shortcodes). */
-export function MrkdwnText(props: {
+export function MrkdwnText(props: MrkdwnTextProps) {
+  // Rendered in a function so every read of `props` is tracked: rows are
+  // recycled and their text changes under the same component.
+  const render = () => renderMrkdwnText(props);
+  return <>{render()}</>;
+}
+
+type MrkdwnTextProps = {
   text: string;
   class?: string;
   /** Theme body text — required for dark mode contrast. */
@@ -173,7 +180,9 @@ export function MrkdwnText(props: {
   fontFamily?: string;
   resolveUser?: ResolveUser;
   resolveChannel?: ResolveChannel;
-}) {
+};
+
+function renderMrkdwnText(props: MrkdwnTextProps) {
   const accent = props.accent ?? "#1264A3";
   const body = props.color ?? "#1D1C1D";
   const muted = props.muted ?? body;

@@ -8,9 +8,17 @@ import { arr, asObj, boolVal, intVal, obj, str, type JsonMap } from "./api";
 export type SlackEvent =
   | { kind: "hello" }
   | { kind: "message"; message: Message; channel: string }
-  | { kind: "changed"; channel: string; ts: string; text: string; files: FileAttachment[] }
-  | { kind: "deleted"; channel: string; ts: string }
-  | { kind: "replyCount"; channel: string; ts: string; count: number }
+  | {
+      kind: "changed";
+      channel: string;
+      ts: string;
+      text: string;
+      files: FileAttachment[];
+      replyCount?: number;
+      latestReply?: string;
+    }
+  | { kind: "deleted"; channel: string; ts: string; threadTs: string | null }
+  | { kind: "replyCount"; channel: string; ts: string; count: number; latestReply: string }
   | { kind: "typing"; channel: string; user: string; threadTs: string | null }
   | { kind: "marked"; channel: string; ts: string; unread: number | null; mentions: number | null }
   | { kind: "reaction"; added: boolean; user: string; name: string; channel: string; ts: string }
@@ -54,6 +62,8 @@ function parseMessageEvent(o: JsonMap): SlackEvent {
         ts: str(inner, "ts") || "",
         text: str(inner, "text") || "",
         files: parseFiles(inner),
+        replyCount: intVal(inner, "reply_count") ?? undefined,
+        latestReply: str(inner, "latest_reply") ?? undefined,
       };
     }
     case "message_replied": {
@@ -64,6 +74,7 @@ function parseMessageEvent(o: JsonMap): SlackEvent {
         channel: str(o, "channel") || "",
         ts: str(inner, "ts") || "",
         count: intVal(inner, "reply_count") ?? 0,
+        latestReply: str(inner, "latest_reply") || "",
       };
     }
     case "message_deleted":
@@ -71,6 +82,7 @@ function parseMessageEvent(o: JsonMap): SlackEvent {
         kind: "deleted",
         channel: str(o, "channel") || "",
         ts: str(o, "deleted_ts") || "",
+        threadTs: str(obj(o, "previous_message"), "thread_ts"),
       };
   }
   const msg = emptyMessage({
@@ -81,6 +93,7 @@ function parseMessageEvent(o: JsonMap): SlackEvent {
     threadTs: str(o, "thread_ts"),
     subtype: str(o, "subtype"),
     replyCount: intVal(o, "reply_count") ?? 0,
+    latestReply: str(o, "latest_reply") || "",
     files: parseFiles(o),
     hidden: boolVal(o, "hidden") === true,
   });

@@ -137,8 +137,12 @@ function upsertMessage(ch: Channel, message: Message): Channel {
     if (isThreadReply(message)) {
       return {
         ...ch,
+        // Our own reply arrives twice (REST result, then the socket echo):
+        // only a reply newer than the last counted one bumps the parent.
         messages: ch.messages.map((m) =>
-          m.ts === message.threadTs ? { ...m, replyCount: m.replyCount + 1 } : m,
+          m.ts === message.threadTs && message.ts > m.latestReply
+            ? { ...m, replyCount: m.replyCount + 1, latestReply: message.ts }
+            : m,
         ),
       };
     }
@@ -242,30 +246,60 @@ function applyToSpace(space: WorkspaceState, u: Update, selfId: string): Workspa
       }
       return { ...space, channels, thread };
     }
-    case "edited":
+    case "edited": {
+      const edit = (m: Message): Message =>
+        m.ts !== u.ts
+          ? m
+          : {
+              ...m,
+              text: u.text,
+              files: u.files.length === 0 ? m.files : u.files,
+              // Absolute server values win
+              replyCount: u.replyCount ?? m.replyCount,
+              latestReply: u.latestReply ?? m.latestReply,
+            };
+      return {
+        ...space,
+        channels: space.channels.map((ch) =>
+          ch.id !== u.channel ? ch : { ...ch, messages: ch.messages.map(edit) },
+        ),
+        thread:
+          space.thread?.channel === u.channel
+            ? { ...space.thread, messages: space.thread.messages.map(edit) }
+            : space.thread,
+      };
+    }
+    case "deleted": {
+      const reply = !!u.threadTs && u.threadTs !== u.ts;
+      const t = space.thread;
       return {
         ...space,
         channels: space.channels.map((ch) => {
           if (ch.id !== u.channel) return ch;
-          return {
-            ...ch,
-            messages: ch.messages.map((m) =>
-              m.ts !== u.ts
-                ? m
-                : { ...m, text: u.text, files: u.files.length === 0 ? m.files : u.files },
-            ),
-          };
+          const messages = ch.messages
+            .filter((m) => m.ts !== u.ts)
+            .map((m) =>
+              reply && m.ts === u.threadTs
+                ? { ...m, replyCount: Math.max(0, m.replyCount - 1) }
+                : m,
+            );
+          return { ...ch, messages };
         }),
+        thread:
+          t?.channel === u.channel
+            ? {
+                ...t,
+                messages: t.messages
+                  .filter((m) => m.ts !== u.ts)
+                  .map((m) =>
+                    reply && m.ts === u.threadTs
+                      ? { ...m, replyCount: Math.max(0, m.replyCount - 1) }
+                      : m,
+                  ),
+              }
+            : t,
       };
-    case "deleted":
-      return {
-        ...space,
-        channels: space.channels.map((ch) =>
-          ch.id !== u.channel
-            ? ch
-            : { ...ch, messages: ch.messages.filter((m) => m.ts !== u.ts) },
-        ),
-      };
+    }
     case "reaction": {
       const sid = selfId || space.selfId;
       return {
@@ -386,7 +420,14 @@ function applyToSpace(space: WorkspaceState, u: Update, selfId: string): Workspa
           return {
             ...ch,
             messages: ch.messages.map((m) =>
-              m.ts !== u.ts ? m : { ...m, replyCount: u.count },
+              m.ts !== u.ts
+                ? m
+                : {
+                    ...m,
+                    replyCount: u.count,
+                    // Keeps a later echo of the same reply from counting again
+                    latestReply: maxTs(m.latestReply, u.latestReply ?? ""),
+                  },
             ),
           };
         }),

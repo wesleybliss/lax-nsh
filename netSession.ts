@@ -99,6 +99,7 @@ function sleep(ms: number, cancelled: () => boolean): Promise<void> {
 /** Zig `src/app/net.zig`: prefetch_max / prefetch_gap_ms / stale_secs / ping 20s */
 const PREFETCH_MAX = 10;
 const PREFETCH_GAP_MS = 600;
+const THREAD_MAX = 1000;
 const PING_SECS = 20;
 const UPLOAD_MAX = 256 << 20;
 
@@ -201,35 +202,41 @@ export class NetSession {
     this.creds = await this.resolveCredentials();
     if (!this.creds) return;
     let backoff = 1;
+    // REST data is loaded once per (re)bootstrap; socket retries reuse it.
+    let ready: { api: SlackApi; team: WorkspaceCred } | null = null;
     while (!this.cancelled) {
       let socket: RealtimeSocket | null = null;
       try {
-        const c = this.creds!;
-        const team = this.pickTeam(c);
-        if (!team) break;
-        this.activeTeamId = team.teamId;
-        this.emit({
-          kind: "teams",
-          list: c.workspaces.map((w) => ({
-            id: w.teamId,
-            name: w.name,
-            url: w.url,
-          })),
-          active: team.teamId,
-        });
+        if (!ready) {
+          const c = this.creds!;
+          const team = this.pickTeam(c);
+          if (!team) break;
+          this.activeTeamId = team.teamId;
+          this.emit({
+            kind: "teams",
+            list: c.workspaces.map((w) => ({
+              id: w.teamId,
+              name: w.name,
+              url: w.url,
+            })),
+            active: team.teamId,
+          });
+          this.emit({ kind: "connection", connection: "connecting" }, team.teamId);
+          this.emit({ kind: "status", text: `Connecting to ${team.name}…` }, team.teamId);
+          const api = new SlackApi(team.url, team.token, c.cookie);
+          this.activeApi = api;
+          this.prefetch = [];
+          this.prefetchLoaded = new Set();
+          await this.bootstrap(api, team);
+          // Catch up on whatever happened while we weren't listening.
+          await this.refreshLoaded(api, team.teamId);
+          ready = { api, team };
+        }
+        const { api, team } = ready;
         this.emit({ kind: "connection", connection: "connecting" }, team.teamId);
-        this.emit({ kind: "status", text: `Connecting to ${team.name}…` }, team.teamId);
-        const api = new SlackApi(team.url, team.token, c.cookie);
-        this.activeApi = api;
-        this.prefetch = [];
-        this.prefetchLoaded = new Set();
-        await this.bootstrap(api, team);
-        // Channels/users are usable without the socket; don't block UI on WS.
-        this.emit({ kind: "connection", connection: "online" }, team.teamId);
-        this.emit({ kind: "status", text: "" }, team.teamId);
-        backoff = 1;
-        socket = new RealtimeSocket(team.teamId, team.token, c.cookie);
+        socket = new RealtimeSocket(team.teamId, team.token, this.creds!.cookie);
         this.emit({ kind: "status", text: "Opening realtime…" }, team.teamId);
+        let connected = false;
         try {
           await Promise.race([
             socket.connect(),
@@ -237,22 +244,36 @@ export class NetSession {
               setTimeout(() => reject(new Error("websocket_timeout")), 15_000),
             ),
           ]);
+          connected = true;
+          backoff = 1;
           if (this.debug) console.error("net: realtime connected");
+          this.emit({ kind: "connection", connection: "online" }, team.teamId);
           this.emit({ kind: "status", text: "" }, team.teamId);
           await this.sessionLoop(api, socket, team);
+          // Quit, team switch or new credentials: start over.
+          ready = null;
         } catch (wsErr) {
-          // Stay online with REST data; retry socket with backoff.
-          this.emit({
-            kind: "status",
-            text: `Realtime: ${errMsg(wsErr, "disconnected")}`,
-          });
+          if (wsErr instanceof SlackApiException && wsErr.isAuthError) throw wsErr;
+          this.emit(
+            {
+              kind: "status",
+              text: `Realtime: ${errMsg(wsErr, "disconnected")}`,
+            },
+            team.teamId,
+          );
+          this.emit({ kind: "connection", connection: "offline" }, team.teamId);
           await socket.close();
           socket = null;
-          await sleep(backoff * 1000, () => this.cancelled);
+          // Still serve queued commands over REST while waiting to retry.
+          const ended = await this.idle(api, team, backoff * 1000);
+          // A dropped session may have missed events: bootstrap again.
+          // A failed connect keeps the REST data and retries only the socket.
+          if (connected || ended) ready = null;
           backoff = Math.min(backoff * 2, 30);
           continue;
         }
       } catch (e) {
+        ready = null;
         if (e instanceof SlackApiException && e.isAuthError) {
           await this.credentials.clearSession();
           const extracted = await this.credentials.extractFromDesktop();
@@ -364,10 +385,6 @@ export class NetSession {
     if (this.debug) console.error("net: auth.test ok", str(auth, "user") || "?");
     const selfId = str(auth, "user_id") || "";
     this.emit({ kind: "self", userId: selfId, teamName: team.name }, team.teamId);
-    // Mark online as soon as auth works so the UI isn't stuck on Connecting
-    // while conversations/users load (Zig waits for full bootstrap; NSH UI
-    // freezes if we block the session loop on a heavy users emit).
-    this.emit({ kind: "connection", connection: "online" }, team.teamId);
 
     let placements: Map<string, Placement> = new Map();
     try {
@@ -750,102 +767,166 @@ export class NetSession {
     }
   }
 
+  /**
+   * Runs one queued command. A failing command toasts and the loop goes on;
+   * only auth errors propagate (to the re-auth path). True when the session
+   * should end (quit, team switch, new credentials).
+   */
+  private async runCommand(
+    api: SlackApi,
+    cmd: NetCommand,
+    team: WorkspaceCred,
+    socket: RealtimeSocket | null,
+  ): Promise<boolean> {
+    try {
+      switch (cmd.kind) {
+        case "quit":
+          await socket?.close();
+          return true;
+        case "switchTeam":
+          this.preferredTeam = cmd.teamId;
+          await socket?.close();
+          return true;
+        case "manual":
+          this.creds = credentialsFromManual(cmd.url, cmd.token, cmd.cookie);
+          try {
+            await this.credentials.saveSession(this.creds);
+          } catch {
+            /* ignore */
+          }
+          this.emit({ kind: "manualDone" });
+          await socket?.close();
+          return true;
+        case "open":
+          await this.openChannel(api, cmd.channel, team.teamId);
+          break;
+        case "send":
+          await this.sendMessage(api, cmd);
+          break;
+        case "upload":
+          await this.uploadFiles(api, cmd);
+          break;
+        case "older":
+          await this.loadOlder(api, cmd, team.teamId);
+          break;
+        case "openThread":
+          await this.openThread(api, cmd, team.teamId);
+          break;
+        case "react":
+          await this.react(api, cmd);
+          break;
+        case "edit":
+          await this.edit(api, cmd);
+          break;
+        case "delete":
+          await this.deleteMsg(api, cmd);
+          break;
+        case "save":
+          await this.save(api, cmd);
+          break;
+        case "mark":
+          await this.mark(api, cmd);
+          break;
+        case "markUnread":
+          await this.markUnread(api, cmd);
+          break;
+        case "loadFeed":
+          await this.loadFeed(api, cmd.feedKind, team.teamId);
+          break;
+        case "details":
+          await this.fetchDetails(api, cmd.channel, team.teamId);
+          break;
+        case "search":
+          await this.searchMessages(api, cmd.channel, cmd.query, team.teamId);
+          break;
+        case "channelOp":
+          await this.runChannelOp(api, cmd, team.teamId);
+          break;
+        case "setPresence":
+          try {
+            await api.call("users.setPresence", {
+              presence: cmd.away ? "away" : "auto",
+            });
+          } catch {
+            /* ignore */
+          }
+          break;
+        case "typing":
+          try {
+            await socket?.send(`{"type":"typing","channel":"${cmd.channel}"}`);
+          } catch {
+            /* ignore */
+          }
+          break;
+      }
+      return false;
+    } catch (e) {
+      if (e instanceof SlackApiException && e.isAuthError) throw e;
+      this.emit(
+        { kind: "toast", text: `Couldn't ${cmd.kind}: ${errMsg(e)}` },
+        team.teamId,
+      );
+      return false;
+    }
+  }
+
+  /** Waits out a reconnect backoff without starving queued commands. */
+  private async idle(api: SlackApi, team: WorkspaceCred, ms: number): Promise<boolean> {
+    const until = epochMs() + ms;
+    while (!this.cancelled && epochMs() < until) {
+      const cmd = this.tryReceive();
+      if (cmd) {
+        if (await this.runCommand(api, cmd, team, null)) return true;
+        continue;
+      }
+      await sleep(Math.min(250, until - epochMs()), () => this.cancelled);
+    }
+    return false;
+  }
+
+  /** Refetches the latest page of the open channel, then queues other loaded ones. */
+  private async refreshLoaded(api: SlackApi, teamId: string) {
+    const selected = this.store.ui.selectedChannelId;
+    if (selected) {
+      this.prefetchLoaded.add(selected);
+      try {
+        await this.refreshChannel(api, selected, teamId);
+      } catch (e) {
+        if (e instanceof SlackApiException && e.isAuthError) throw e;
+        if (this.debug) console.error("net: refresh selected failed", e);
+      }
+    }
+    const loaded = (this.store.ui.spaces[teamId]?.channels ?? [])
+      .filter((c) => c.id !== selected && c.messages.length > 0)
+      .sort((a, b) => (a.latest < b.latest ? 1 : -1))
+      .map((c) => c.id);
+    for (const id of loaded) {
+      if (this.prefetch.length >= PREFETCH_MAX) break;
+      if (!this.prefetch.includes(id)) this.prefetch.push(id);
+    }
+  }
+
   private async sessionLoop(api: SlackApi, socket: RealtimeSocket, team: WorkspaceCred) {
     await this.subscribePresence(socket);
     let lastTraffic = epochMs();
     let lastPing = 0;
     const staleMs = this.staleSecs * 1000;
     while (!this.cancelled) {
+      // Time spent in commands isn't time the socket was silent: we weren't reading.
+      const busyFrom = epochMs();
       while (true) {
         const cmd = this.tryReceive();
         if (!cmd) break;
-        switch (cmd.kind) {
-          case "quit":
-            await socket.close();
-            return;
-          case "switchTeam":
-            this.preferredTeam = cmd.teamId;
-            await socket.close();
-            return;
-          case "manual":
-            this.creds = credentialsFromManual(cmd.url, cmd.token, cmd.cookie);
-            try {
-              await this.credentials.saveSession(this.creds);
-            } catch {
-              /* ignore */
-            }
-            this.emit({ kind: "manualDone" });
-            await socket.close();
-            return;
-          case "open":
-            await this.openChannel(api, cmd.channel, team.teamId);
-            break;
-          case "send":
-            await this.sendMessage(api, cmd);
-            break;
-          case "upload":
-            await this.uploadFiles(api, cmd);
-            break;
-          case "older":
-            await this.loadOlder(api, cmd, team.teamId);
-            break;
-          case "openThread":
-            await this.openThread(api, cmd, team.teamId);
-            break;
-          case "react":
-            await this.react(api, cmd);
-            break;
-          case "edit":
-            await this.edit(api, cmd);
-            break;
-          case "delete":
-            await this.deleteMsg(api, cmd);
-            break;
-          case "save":
-            await this.save(api, cmd);
-            break;
-          case "mark":
-            await this.mark(api, cmd);
-            break;
-          case "markUnread":
-            await this.markUnread(api, cmd);
-            break;
-          case "loadFeed":
-            await this.loadFeed(api, cmd.feedKind, team.teamId);
-            break;
-          case "details":
-            await this.fetchDetails(api, cmd.channel, team.teamId);
-            break;
-          case "search":
-            await this.searchMessages(api, cmd.channel, cmd.query, team.teamId);
-            break;
-          case "channelOp":
-            await this.runChannelOp(api, cmd, team.teamId);
-            break;
-          case "setPresence":
-            try {
-              await api.call("users.setPresence", {
-                presence: cmd.away ? "away" : "auto",
-              });
-            } catch {
-              /* ignore */
-            }
-            break;
-          case "typing":
-            try {
-              await socket.send(`{"type":"typing","channel":"${cmd.channel}"}`);
-            } catch {
-              /* ignore */
-            }
-            break;
-        }
+        if (await this.runCommand(api, cmd, team, socket)) return;
       }
+      lastTraffic += epochMs() - busyFrom;
 
       const now = epochMs();
       if (now - lastPing > PING_SECS * 1000) {
         await socket.ping();
         lastPing = now;
       }
+      if (socket.hasPending) lastTraffic = now;
       if (now - lastTraffic > staleMs) {
         this.emit({ kind: "status", text: "Connection stale; reconnecting" }, team.teamId);
         await socket.close();
@@ -861,6 +942,7 @@ export class NetSession {
         if (id) {
           this.lastPrefetchMs = now;
           await this.prefetchOne(api, id, team.teamId);
+          lastTraffic += epochMs() - now;
         }
       }
 
@@ -886,16 +968,33 @@ export class NetSession {
           break;
         case "changed":
           this.emit(
-            { kind: "edited", channel: ev.channel, ts: ev.ts, text: ev.text, files: ev.files },
+            {
+              kind: "edited",
+              channel: ev.channel,
+              ts: ev.ts,
+              text: ev.text,
+              files: ev.files,
+              replyCount: ev.replyCount,
+              latestReply: ev.latestReply,
+            },
             team.teamId,
           );
           break;
         case "deleted":
-          this.emit({ kind: "deleted", channel: ev.channel, ts: ev.ts }, team.teamId);
+          this.emit(
+            { kind: "deleted", channel: ev.channel, ts: ev.ts, threadTs: ev.threadTs },
+            team.teamId,
+          );
           break;
         case "replyCount":
           this.emit(
-            { kind: "replyCount", channel: ev.channel, ts: ev.ts, count: ev.count },
+            {
+              kind: "replyCount",
+              channel: ev.channel,
+              ts: ev.ts,
+              count: ev.count,
+              latestReply: ev.latestReply,
+            },
             team.teamId,
           );
           break;
@@ -976,6 +1075,7 @@ export class NetSession {
       threadTs: str(o, "thread_ts"),
       subtype: str(o, "subtype"),
       replyCount: intVal(o, "reply_count") ?? 0,
+      latestReply: str(o, "latest_reply") || "",
       files: parseFiles(o),
       reactions,
       hidden: boolVal(o, "hidden") === true,
@@ -984,6 +1084,11 @@ export class NetSession {
 
   private async openChannel(api: SlackApi, channel: string, teamId: string) {
     this.store.selectChannel(channel);
+    await this.refreshChannel(api, channel, teamId);
+  }
+
+  /** Replaces a channel's messages with its latest page (no selection change). */
+  private async refreshChannel(api: SlackApi, channel: string, teamId: string) {
     const history = await api.call("conversations.history", {
       channel,
       limit: "40",
@@ -1035,12 +1140,19 @@ export class NetSession {
     teamId: string,
   ) {
     this.emit({ kind: "threadOpen", channel: cmd.channel, threadTs: cmd.ts }, teamId);
-    const replies = await api.call("conversations.replies", {
-      channel: cmd.channel,
-      ts: cmd.ts,
-      limit: "100",
-    });
-    const messages = this.parseMessages(arr(replies, "messages"));
+    const messages: Message[] = [];
+    let cursor = "";
+    do {
+      const params: Record<string, string> = {
+        channel: cmd.channel,
+        ts: cmd.ts,
+        limit: "200",
+      };
+      if (cursor) params.cursor = cursor;
+      const replies = await api.call("conversations.replies", params);
+      messages.push(...this.parseMessages(arr(replies, "messages")));
+      cursor = str(obj(replies, "response_metadata"), "next_cursor") || "";
+    } while (cursor && messages.length < THREAD_MAX);
     this.emit(
       { kind: "threadHistory", channel: cmd.channel, threadTs: cmd.ts, messages },
       teamId,

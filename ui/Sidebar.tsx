@@ -14,8 +14,11 @@ import {
   shownInSidebar,
   TOP_NAV,
   topViewLabel,
+  topViewNeedsAttention,
   type Channel,
   type ChannelOp,
+  type FeedKind,
+  type FeedPage,
   type NotifyPrefs,
   type SidebarMode,
   type TopView,
@@ -48,7 +51,7 @@ function sorted(items: Channel[], compare: (a: Channel, b: Channel) => number): 
 }
 
 type Row =
-  | { kind: "nav"; view: TopView }
+  | { kind: "nav"; view: TopView; attention: boolean }
   | { kind: "section"; label: string; key: string }
   | { kind: "channel"; channel: Channel; sectionKey: string }
   | { kind: "hidden"; label: string; sectionKey: string; hidden: number; showHidden: boolean }
@@ -61,6 +64,7 @@ export function Sidebar(props: {
   selfId: () => string;
   selectedId: () => string | null;
   topView: () => TopView;
+  feeds: () => Partial<Record<FeedKind, FeedPage>>;
   sidebarMode: () => SidebarMode;
   rowHeight: () => number;
   colors: () => ThemeColors;
@@ -80,6 +84,7 @@ export function Sidebar(props: {
   const rows = (): Row[] => {
     const users = props.users();
     const selfId = props.selfId();
+    const feeds = props.feeds();
     const filtering = filter().trim().length > 0;
     const q = filter().toLowerCase();
     const all = props.channels().filter((c) => named(c, users));
@@ -132,7 +137,13 @@ export function Sidebar(props: {
 
     const out: Row[] = [];
     if (!filtering) {
-      for (const view of TOP_NAV) out.push({ kind: "nav", view });
+      for (const view of TOP_NAV) {
+        out.push({
+          kind: "nav",
+          view,
+          attention: topViewNeedsAttention(view, feeds),
+        });
+      }
     }
 
     const pushSection = (
@@ -244,6 +255,95 @@ export function Sidebar(props: {
     else if (label === "Apps") showHiddenApps.set(!showHiddenApps());
   };
 
+  // Each calls this once per row key (a key's kind never changes). Everything
+  // that changes is read inside JSX, so a row updates in place: rebuilding it
+  // would reload avatars on every presence event.
+  const renderRow = (row: () => Row) => {
+    const kind = row().kind;
+    if (kind === "nav") {
+      const r = () => row() as Extract<Row, { kind: "nav" }>;
+      const selected = () => props.topView() === r().view;
+      const attention = () => r().attention;
+      return (
+        <View
+          role="button"
+          onPress={() => props.onTopView(r().view)}
+          testID={`top-${r().view}`}
+          class="mx-0 flex-row items-center rounded-lg px-3"
+          style={{
+            height: props.rowHeight(),
+            backgroundColor: selected() ? colors().hover : undefined,
+          }}
+        >
+          <Text
+            class={`text-[14px] leading-5 ${attention() ? "font-bold" : selected() ? "font-semibold" : ""}`}
+            style={{
+              color: selected() || attention() ? colors().text : colors().muted,
+              fontWeight: attention() ? "700" : selected() ? "600" : "400",
+              numberOfLines: 1,
+            }}
+          >
+            {topViewLabel(r().view)}
+          </Text>
+        </View>
+      );
+    }
+    if (kind === "section") {
+      const r = () => row() as Extract<Row, { kind: "section" }>;
+      return (
+        <View class="px-3 pb-1.5 pt-4">
+          <Text
+            class="text-[12px] font-semibold uppercase leading-4"
+            style={{ color: colors().muted }}
+          >
+            {r().label}
+          </Text>
+        </View>
+      );
+    }
+    if (kind === "empty") {
+      return (
+        <View class="px-4 py-5">
+          <Text class="text-[14px]" style={{ color: colors().muted }}>
+            No conversations match
+          </Text>
+        </View>
+      );
+    }
+    if (kind === "hidden") {
+      const r = () => row() as Extract<Row, { kind: "hidden" }>;
+      return (
+        <View
+          role="button"
+          onPress={() => toggleHidden(r().label)}
+          class="rounded-lg px-4 py-2"
+        >
+          <Text class="text-[13px] font-semibold" style={{ color: colors().accent }}>
+            {r().showHidden ? "Show fewer" : `Show ${r().hidden} hidden`}
+          </Text>
+        </View>
+      );
+    }
+    const channel = () => (row() as Extract<Row, { kind: "channel" }>).channel;
+    return (
+      <ChannelRow
+        channel={channel}
+        title={() => displayName(channel(), props.users(), props.selfId())}
+        selected={() => props.selectedId() === channel().id}
+        rowHeight={props.rowHeight}
+        colors={colors}
+        users={props.users}
+        actions={props.actions}
+        onSelect={() => props.onSelect(channel().id)}
+        onNewSection={() => {
+          sectionName.set("");
+          sectionDialog.set({ channelId: channel().id });
+        }}
+        onLeave={() => leaveDialog.set(channel())}
+      />
+    );
+  };
+
   return (
     <View class="flex-1" style={{ backgroundColor: colors().sidebar }} testID="sidebar">
       <View class="h-[52px] justify-center px-4">
@@ -287,86 +387,7 @@ export function Sidebar(props: {
             return "empty";
           }}
         >
-          {(row) => {
-            const r = row();
-            if (r.kind === "nav") {
-              const selected = props.topView() === r.view;
-              return (
-                <View
-                  role="button"
-                  onPress={() => props.onTopView(r.view)}
-                  testID={`top-${r.view}`}
-                  class="mx-0 flex-row items-center rounded-lg px-3"
-                  style={{
-                    height: props.rowHeight(),
-                    backgroundColor: selected ? colors().hover : undefined,
-                  }}
-                >
-                  <Text
-                    class="text-[14px] leading-5"
-                    style={{
-                      color: selected ? colors().text : colors().muted,
-                      fontWeight: selected ? "600" : "400",
-                      numberOfLines: 1,
-                    }}
-                  >
-                    {topViewLabel(r.view)}
-                  </Text>
-                </View>
-              );
-            }
-            if (r.kind === "section") {
-              return (
-                <View class="px-3 pb-1.5 pt-4">
-                  <Text
-                    class="text-[12px] font-semibold uppercase leading-4"
-                    style={{ color: colors().muted }}
-                  >
-                    {r.label}
-                  </Text>
-                </View>
-              );
-            }
-            if (r.kind === "empty") {
-              return (
-                <View class="px-4 py-5">
-                  <Text class="text-[14px]" style={{ color: colors().muted }}>
-                    No conversations match
-                  </Text>
-                </View>
-              );
-            }
-            if (r.kind === "hidden") {
-              return (
-                <View
-                  role="button"
-                  onPress={() => toggleHidden(r.label)}
-                  class="rounded-lg px-4 py-2"
-                >
-                  <Text class="text-[13px] font-semibold" style={{ color: colors().accent }}>
-                    {r.showHidden ? "Show fewer" : `Show ${r.hidden} hidden`}
-                  </Text>
-                </View>
-              );
-            }
-            return (
-              <ChannelRow
-                channel={r.channel}
-                title={displayName(r.channel, props.users(), props.selfId())}
-                selected={props.selectedId() === r.channel.id}
-                rowHeight={props.rowHeight()}
-                colors={colors}
-                users={props.users()}
-                actions={props.actions}
-                onSelect={() => props.onSelect(r.channel.id)}
-                onNewSection={() => {
-                  sectionName.set("");
-                  sectionDialog.set({ channelId: r.channel.id });
-                }}
-                onLeave={() => leaveDialog.set(r.channel)}
-              />
-            );
-          }}
+          {(row) => renderRow(row)}
         </Each>
       </Scroll>
 
@@ -464,12 +485,12 @@ export function Sidebar(props: {
 }
 
 function ChannelRow(props: {
-  channel: Channel;
-  title: string;
-  selected: boolean;
-  rowHeight: number;
+  channel: () => Channel;
+  title: () => string;
+  selected: () => boolean;
+  rowHeight: () => number;
   colors: () => ThemeColors;
-  users: Record<string, User>;
+  users: () => Record<string, User>;
   actions: ChannelActions;
   onSelect: () => void;
   onNewSection: () => void;
@@ -477,28 +498,34 @@ function ChannelRow(props: {
 }) {
   const colors = props.colors;
   const ch = props.channel;
-  const unread = ch.unread;
-  const mentions = ch.mentions;
-  const tone = unread || props.selected ? colors().text : colors().muted;
-  const isChannel = ch.kind === "channel" || ch.kind === "private";
-  const user = ch.userId ? props.users[ch.userId] : undefined;
-  const label = isChannel && ch.name ? ch.name : props.title;
-  const nowSecs = Math.floor(epochMs() / 1000);
-  const muted = isMuted(props.actions.notify(), ch.id, nowSecs);
-  const mode = notifyModeFor(props.actions.notify(), ch);
-  const starred = ch.place === "starred";
+  // A row keeps its conversation, so its kind never changes
+  const kind = ch().kind;
+  const isChannel = kind === "channel" || kind === "private";
   const noun = isChannel ? "channel" : "conversation";
+  const unread = () => ch().unread;
+  const mentions = () => ch().mentions;
+  const tone = () => (unread() || props.selected() ? colors().text : colors().muted);
+  const user = () => {
+    const id = ch().userId;
+    return id ? props.users()[id] : undefined;
+  };
+  const label = () => (isChannel && ch().name ? ch().name : props.title());
+  const muted = () => isMuted(props.actions.notify(), ch().id, Math.floor(epochMs() / 1000));
+  const mode = () => notifyModeFor(props.actions.notify(), ch());
+  const starred = () => ch().place === "starred";
   // The peer's status emoji after their name (custom emoji have no glyph here)
-  const statusName = ch.kind === "im" ? (user?.statusEmoji ?? "").replaceAll(":", "") : "";
-  const statusGlyph = statusName ? emojiForReaction(statusName) : null;
+  const statusGlyph = () => {
+    const name = kind === "im" ? (user()?.statusEmoji ?? "").replaceAll(":", "") : "";
+    return name ? emojiForReaction(name) : null;
+  };
 
   const icon = () => {
-    if (ch.kind === "im") {
+    if (kind === "im") {
       return (
         <View class="relative size-6">
           <Avatar
-            name={props.title}
-            src={user?.image || undefined}
+            name={props.title()}
+            src={user()?.image || undefined}
             class="size-6"
             imageClass="rounded-md"
             fallbackClass="items-center justify-center rounded-md text-[11px] font-semibold text-white"
@@ -507,20 +534,20 @@ function ChannelRow(props: {
           <View
             class="absolute -bottom-0.5 -right-0.5 size-2.5 rounded-full border"
             style={{
-              backgroundColor: user?.online ? "#2BAC76" : "#ABABAD",
+              backgroundColor: user()?.online ? "#2BAC76" : "#ABABAD",
               borderColor: colors().sidebar,
             }}
-            testID={`presence-${ch.userId ?? ch.id}`}
+            testID={`presence-${ch().userId ?? ch().id}`}
           />
         </View>
       );
     }
-    if (ch.kind === "mpim") return <Text style={{ color: tone }}>👥</Text>;
-    if (ch.kind === "private") return <Text style={{ color: tone }}>🔒</Text>;
+    if (kind === "mpim") return <Text style={{ color: tone() }}>👥</Text>;
+    if (kind === "private") return <Text style={{ color: tone() }}>🔒</Text>;
     return (
       <View
         class="size-6 items-center justify-center rounded-md"
-        style={{ backgroundColor: colors().border }}
+        style={{ backgroundColor: colors().hover }}
       >
         <Text class="text-[14px] font-semibold leading-5" style={{ color: colors().text }}>
           #
@@ -537,37 +564,37 @@ function ChannelRow(props: {
         <View
           role="button"
           onPress={props.onSelect}
-          testID={`chan-${ch.id}`}
+          testID={`chan-${ch().id}`}
           class="flex-row items-center gap-2.5 rounded-lg px-3"
           style={{
-            height: props.rowHeight,
-            backgroundColor: props.selected ? colors().hover : undefined,
+            height: props.rowHeight(),
+            backgroundColor: props.selected() ? colors().hover : undefined,
           }}
         >
           <View class="w-6 items-center justify-center">{icon()}</View>
           <Text
-            class="flex-1 text-[14px] leading-5"
+            class={`flex-1 text-[14px] leading-5 ${unread() ? "font-bold" : ""}`}
             style={{
-              color: tone,
-              fontWeight: unread ? "700" : "400",
+              color: tone(),
+              fontWeight: unread() ? "700" : "400",
               numberOfLines: 1,
             }}
           >
-            {label}
+            {label()}
           </Text>
-          {statusGlyph ? (
-            <Text class="text-[14px]" tooltip={user?.statusText || undefined}>
-              {statusGlyph}
+          {statusGlyph() ? (
+            <Text class="text-[14px]" tooltip={user()?.statusText || undefined}>
+              {statusGlyph()}
             </Text>
           ) : null}
-          {mentions > 0 ? (
+          {mentions() > 0 ? (
             <View
               class="min-w-[18px] items-center rounded-full px-1.5 py-0.5"
               style={{ backgroundColor: colors().danger }}
             >
-              <Text class="text-[11px] font-bold text-white">{String(mentions)}</Text>
+              <Text class="text-[11px] font-bold text-white">{String(mentions())}</Text>
             </View>
-          ) : unread ? (
+          ) : unread() ? (
             <View class="size-2 rounded-full" style={{ backgroundColor: colors().primary }} />
           ) : null}
         </View>
@@ -580,29 +607,29 @@ function ChannelRow(props: {
       </MenuItem>
       <MenuItem
         class="px-3 py-2 hover:bg-black/5"
-        onSelect={() => props.actions.onInspect(ch, "details")}
+        onSelect={() => props.actions.onInspect(ch(), "details")}
       >
         <Text style={{ color: colors().text }}>View conversation details</Text>
       </MenuItem>
       <MenuItem
         class="px-3 py-2 hover:bg-black/5"
-        onSelect={() => props.actions.onInspect(ch, "search")}
+        onSelect={() => props.actions.onInspect(ch(), "search")}
       >
         <Text style={{ color: colors().text }}>Search in conversation</Text>
       </MenuItem>
       <MenuSeparator class="my-1 h-px bg-black/10" />
-      <MenuItem class="px-3 py-2 hover:bg-black/5" onSelect={() => props.actions.onCopyName(ch)}>
+      <MenuItem class="px-3 py-2 hover:bg-black/5" onSelect={() => props.actions.onCopyName(ch())}>
         <Text style={{ color: colors().text }}>Copy name</Text>
       </MenuItem>
-      <MenuItem class="px-3 py-2 hover:bg-black/5" onSelect={() => props.actions.onCopyLink(ch)}>
+      <MenuItem class="px-3 py-2 hover:bg-black/5" onSelect={() => props.actions.onCopyLink(ch())}>
         <Text style={{ color: colors().text }}>Copy link</Text>
       </MenuItem>
       <MenuItem
         class="px-3 py-2 hover:bg-black/5"
-        onSelect={() => props.actions.onOp(ch.id, starred ? "unstar" : "star")}
+        onSelect={() => props.actions.onOp(ch().id, starred() ? "unstar" : "star")}
       >
         <Text style={{ color: colors().text }}>
-          {`${starred ? "Unstar" : "Star"} ${noun}`}
+          {`${starred() ? "Unstar" : "Star"} ${noun}`}
         </Text>
       </MenuItem>
       <MenuItem class="px-3 py-2 hover:bg-black/5" onSelect={props.onNewSection}>
@@ -618,26 +645,26 @@ function ChannelRow(props: {
           </MenuItem>
           <MenuItem
             class="px-3 py-2 hover:bg-black/5"
-            onSelect={() => props.actions.onOp(ch.id, "notifyAll")}
+            onSelect={() => props.actions.onOp(ch().id, "notifyAll")}
           >
             <Text style={{ color: colors().text }}>
-              {!muted && mode === "everything" ? "✓  All new posts" : "All new posts"}
+              {!muted() && mode() === "everything" ? "✓  All new posts" : "All new posts"}
             </Text>
           </MenuItem>
           <MenuItem
             class="px-3 py-2 hover:bg-black/5"
-            onSelect={() => props.actions.onOp(ch.id, "notifyMentions")}
+            onSelect={() => props.actions.onOp(ch().id, "notifyMentions")}
           >
             <Text style={{ color: colors().text }}>
-              {!muted && mode !== "everything" ? "✓  Just mentions" : "Just mentions"}
+              {!muted() && mode() !== "everything" ? "✓  Just mentions" : "Just mentions"}
             </Text>
           </MenuItem>
           <MenuItem
             class="px-3 py-2 hover:bg-black/5"
-            onSelect={() => props.actions.onOp(ch.id, muted ? "unmute" : "mute")}
+            onSelect={() => props.actions.onOp(ch().id, muted() ? "unmute" : "mute")}
           >
             <Text style={{ color: colors().text }}>
-              {muted ? "✓  Mute channel" : "Mute channel"}
+              {muted() ? "✓  Mute channel" : "Mute channel"}
             </Text>
           </MenuItem>
           <MenuSeparator class="my-1 h-px bg-black/10" />
@@ -648,7 +675,7 @@ function ChannelRow(props: {
       ) : (
         <MenuItem
           class="px-3 py-2 hover:bg-black/5"
-          onSelect={() => props.actions.onOp(ch.id, "close")}
+          onSelect={() => props.actions.onOp(ch().id, "close")}
         >
           <Text style={{ color: colors().danger }}>Close conversation</Text>
         </MenuItem>
